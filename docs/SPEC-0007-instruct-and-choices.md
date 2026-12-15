@@ -282,7 +282,7 @@ A test sends one post with every element through the fake Slack, and the release
 
 **Advice for an admin:** give Merge first. Give Release when you trust it. For Delete, wait for the fresh sign-in of SPEC-0006 Part B, or keep it to one person.
 
-A workspace with its own Slack app has no `/statefs` and no buttons, as today. Nobody there can connect, so nobody there has a right. (One text in the code tells people there to reply in a thread to reach an agent. That does not work either, and step 1 corrects it.)
+A workspace with its own Slack app has `/statefs` and the buttons when its admin added the command to the app (SPEC-0005 §12). The same rules count there.
 
 ## 7. Where the code changes
 

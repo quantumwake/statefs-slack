@@ -108,7 +108,7 @@ func (s *Server) Click(channel, ts, user, label string) ([]byte, error) {
 
 // controlClick clicks a button, as a user:
 //
-//	POST /control/click {"user","channel","ts","button","signature"}
+//	POST /control/click {"user","channel","ts","button","signature","via"}
 //
 // It answers {"status","body"}, and 409 when there is no such button.
 func (s *Server) controlClick(w http.ResponseWriter, r *http.Request) {
@@ -122,19 +122,23 @@ func (s *Server) controlClick(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
-	s.sendInteraction(w, r, payload, raw["signature"])
+	s.sendInteraction(w, r, payload, raw)
 }
 
 // sendInteraction signs a payload, posts it to the gateway, and answers
-// what the gateway answered. ok tells that this was an empty 200.
-func (s *Server) sendInteraction(w http.ResponseWriter, r *http.Request, payload []byte, signature string) (ok bool) {
+// what the gateway answered. ok tells that this was an empty 200. The call
+// names the signature, and via "socket" sends on the socket.
+func (s *Server) sendInteraction(w http.ResponseWriter, r *http.Request, payload []byte, call map[string]string) (ok bool) {
+	if call["via"] == viaSocket {
+		return s.replyEnvelope(w, "interactive", json.RawMessage(payload))
+	}
 	target, secret, found := s.interactions()
 	if !found {
 		http.Error(w, "the fake has no --events-url", http.StatusConflict)
 		return false
 	}
 	body := url.Values{"payload": {string(payload)}}.Encode()
-	status, answer, err := signedPost(r, target, "application/x-www-form-urlencoded", secret, signature, []byte(body))
+	status, answer, err := signedPost(r, target, "application/x-www-form-urlencoded", secret, call["signature"], []byte(body))
 	if err != nil {
 		http.Error(w, "the interactions address did not answer: "+err.Error(), http.StatusBadGateway)
 		return false

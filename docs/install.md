@@ -16,6 +16,17 @@ Slack does not create an app from a manifest that has Socket Mode on, so the app
 4. **Settings → Install App → Install to Workspace → Allow.** Copy the Bot User OAuth Token (`xoxb-…`).
 5. In each channel to link, run `/invite @statefs`. The bot reads a channel only after it is invited. Copy the channel's id (channel details, at the bottom; it looks like `C0123456789`).
 
+The bridge of this page mirrors only. It has no list of people, so it needs no slash command; `/statefs` answers there that it is not set up. The hosted gateway has it ([SPEC-0005](SPEC-0005-agents-in-slack.md)).
+
+### Add `/statefs` to an own app of the gateway
+
+An organization that connected its own Slack app to the gateway does this one time:
+
+1. At <https://api.slack.com/apps>, open the app. **Features → Slash Commands → Create New Command**: `/statefs`, a short description, and the hint `ask | agents | connect | disconnect | help`. With Socket Mode on, Slack asks for no request URL.
+2. **Features → Interactivity & Shortcuts**: turn it on.
+3. **Settings → Install App → Reinstall to Workspace → Allow.** When the bot token stays the same, there is nothing to paste again. When Slack shows another one, connect again in home.
+4. In Slack, type `/statefs connect`.
+
 ## 2. The Secrets
 
 The chart names two Secrets and never creates them with a real value.

@@ -29,7 +29,7 @@ type OutboundConfig struct {
 	MaxRateRetries int
 	// Buttons shows Approve and Refuse on a question that asks for an
 	// approval. It is on only where Slack's clicks reach the gateway.
-	Buttons bool
+	Buttons func() bool
 	State   *State
 	Observe Observer
 }
@@ -171,7 +171,7 @@ func (o *Outbound) one(ctx context.Context, l Link, p Post) (bool, error) {
 		o.cfg.Observe.tell(l, ObsSkipped)
 		return false, nil
 	}
-	if !o.cfg.Buttons {
+	if o.cfg.Buttons == nil || !o.cfg.Buttons() {
 		m.Buttons = ""
 	}
 	if m.Buttons != "" {

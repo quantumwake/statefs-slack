@@ -133,10 +133,13 @@ func gatewayAPI(ctx context.Context, args []string, stderr io.Writer) error {
 	log := slog.New(slog.NewJSONHandler(stderr, nil))
 	check := slackadapter.NewChecker(slackadapter.CheckerConfig{APIURL: *slackAPI})
 	var sa *slackApp
-	if appFlags.on() {
+	if appFlags.HomeURL != "" {
 		sa = &slackApp{
-			oauth: appFlags.oauth(*slackAPI), installs: store, inbox: store, homeURL: appFlags.HomeURL,
+			inbox: store, homeURL: appFlags.HomeURL,
 			people: store, slack: check, forms: check, noter: check, replier: slackadapter.NewReplier(*slackAPI),
+		}
+		if appFlags.on() {
+			sa.oauth, sa.installs = appFlags.oauth(*slackAPI), store
 		}
 	}
 	handler := gatewayHandler(gatewayhttp.Config{
@@ -161,21 +164,23 @@ func gatewayAPI(ctx context.Context, args []string, stderr io.Writer) error {
 // is made before the name is known (statefsadapter.NewBridgeKey) and
 // core.Connect checks the name the enrollment answers.
 //
-// A non-nil sa turns on Add to Slack (SPEC-0003): the install, which enrolls
-// the same way connect does and takes the same enrollment URLs, Slack's
-// callback, Slack's events, and "talk to agents" (SPEC-0005): the
-// connected people, the Talk setting and the /statefs command.
+// A non-nil sa turns on "talk to agents" (SPEC-0005): the connected people
+// and the permissions. With sa.oauth it also turns on Add to Slack
+// (SPEC-0003): the install, which enrolls the same way connect does and
+// takes the same enrollment URLs, Slack's callback, Slack's events, and the
+// /statefs command of the statefs Slack app. A workspace with its own app
+// sends the command to the worker.
 func gatewayHandler(cfg gatewayhttp.Config, directory string, check core.SlackCheck, orgs core.Orgs, sealer core.Sealer, clock core.Clock, sa *slackApp) http.Handler {
 	admins := statefsadapter.NewAdmins(directory, nil)
 	enroller := statefsadapter.NewEnroller(nil, statefsadapter.EnrollerConfig{Directory: directory})
-	if sa != nil {
+	if sa != nil && sa.oauth != nil {
 		cfg.Install = core.NewInstaller(orgs, sealer, admins, enroller, sa.installs, sa.inbox, sa.oauth, statefsadapter.NewBridgeKey, clock).
 			WithDirectory(directory).WithRevoker(statefsadapter.NewRevoker(directory, nil))
 		cfg.Events = core.NewEvents(orgs, sa.inbox, sa.oauth, clock)
 		cfg.HomeURL = sa.homeURL
-		if sa.people != nil {
-			cfg.People = core.NewPeopleDesk(orgs, sa.people, sealer, sa.slack, admins, sa.replier, connectPage(sa.homeURL), clock).WithAsk(sa.forms, sa.inbox).WithNotes(sa.noter)
-		}
+	}
+	if sa != nil && sa.people != nil {
+		cfg.People = core.NewPeopleDesk(orgs, sa.people, sealer, sa.slack, admins, sa.replier, connectPage(sa.homeURL), clock).WithAsk(sa.forms, sa.inbox).WithNotes(sa.noter)
 	}
 	return gatewayhttp.New(cfg, admins,
 		core.NewConnect(orgs, sealer, check, admins, enroller, statefsadapter.NewBridgeKey, clock).WithRevoker(statefsadapter.NewRevoker(directory, nil)),

@@ -28,6 +28,7 @@ type PeopleDesk struct {
 	forms   AskForms // nil: no /statefs ask
 	noter   Noter    // nil: no note after a change of rights
 	inbox   Inbox
+	socket  bool // it serves the workspaces that have their own Slack app
 
 	mu     sync.Mutex
 	cached map[string]*userList // tenant and workspace → its people
@@ -78,6 +79,21 @@ func (d *PeopleDesk) WithAsk(forms AskForms, inbox Inbox) *PeopleDesk {
 	return d
 }
 
+// WithOwnApps makes the desk serve the workspaces that have their own Slack
+// app: the worker gets their commands, forms and clicks over Socket Mode. A
+// desk without it serves the workspaces of the statefs Slack app, whose
+// commands, forms and clicks come over HTTPS. Each desk refuses the
+// questions and clicks of the other's workspaces, so one app cannot act for
+// a workspace that another app connects to statefs.
+func (d *PeopleDesk) WithOwnApps() *PeopleDesk {
+	d.socket = true
+	return d
+}
+
+// otherApp tells if the workspace is connected with another Slack app than
+// the one that this desk serves.
+func (d *PeopleDesk) otherApp(org Org) bool { return org.HTTPEvents() == d.socket }
+
 // WithNotes turns on the note in the Slack channel after a save that
 // changes who has a permission (SPEC-0007 D3). The API process posts it:
 // it serves the save, and it can open the bot token. A note that fails
@@ -87,8 +103,9 @@ func (d *PeopleDesk) WithNotes(n Noter) *PeopleDesk {
 	return d
 }
 
-// SlackCommand is a /statefs command, as Slack sent it. Its signature is
-// checked before it is made.
+// SlackCommand is a /statefs command, as Slack sent it. It is made only
+// after its signature is checked, or from the organization's own Socket Mode
+// connection.
 type SlackCommand struct {
 	Team, Channel, User, Text string
 	// ReplyURL is Slack's response address, and Trigger what opens a form.
@@ -193,11 +210,10 @@ func (d *PeopleDesk) mayTalk(ctx context.Context, org Org, channel, user string)
 	return conversation, "", nil
 }
 
-// ownAppNoAsk: the worker of an organization with its own Slack app reads a
-// socket and not the inbox, so nothing would carry the question. In such a
-// workspace nobody can connect a statefs account, so a name or a reply in a
-// thread does not reach an agent either (SPEC-0007 §6).
-const ownAppNoAsk = "Asking agents does not work here, because this workspace uses its own Slack app, and nobody can connect a statefs account in it. Neither /statefs ask, nor a name, nor a reply in a thread reaches an agent. The mirror of the channel works."
+// otherAppText answers a question that came from another Slack app than the
+// one that connects the workspace to statefs. A form opens only for the app
+// whose command asked for it, and the bot token is of the connected app.
+const otherAppText = "This command is of another Slack app than the one that connects this workspace to statefs. Use the /statefs command of the connected app."
 
 // agentCommand does /statefs agents and /statefs ask [agent] [text].
 func (d *PeopleDesk) agentCommand(ctx context.Context, org Org, c SlackCommand, word string) (string, error) {
@@ -224,8 +240,8 @@ func (d *PeopleDesk) agentCommand(ctx context.Context, org Org, c SlackCommand, 
 		return b.String(), nil
 	}
 
-	if !org.HTTPEvents() {
-		return ownAppNoAsk, nil
+	if d.otherApp(org) {
+		return otherAppText, nil
 	}
 	f := AskForm{Channel: c.Channel, Agents: agents, Now: now}
 	_, f.Text, _ = strings.Cut(strings.TrimSpace(c.Text), " ")
@@ -285,7 +301,7 @@ const (
 // SendAsk takes what Slack sends when a person does something with a form,
 // and gives a sent question to the worker. A field and why say what is
 // wrong with it: the form stays open with that text. Slack signed the
-// request, so the person, the channel and the workspace are what Slack says.
+// request, or sent it on the organization's own connection, so the person, the channel and the workspace are what Slack says.
 // Anything but a sent question is ignored.
 func (d *PeopleDesk) SendAsk(ctx context.Context, payload []byte) (field, why string, err error) {
 	if d.forms == nil {
@@ -312,8 +328,8 @@ func (d *PeopleDesk) SendAsk(ctx context.Context, payload []byte) (field, why st
 	if err != nil {
 		return "", "", fmt.Errorf("look up the workspace: %w", err)
 	}
-	if !org.HTTPEvents() {
-		return AskFieldText, ownAppNoAsk, nil
+	if d.otherApp(org) {
+		return AskFieldText, otherAppText, nil
 	}
 	if _, why, err := d.mayTalk(ctx, org, a.Channel, a.User); err != nil || why != "" {
 		return AskFieldText, strings.ReplaceAll(why, "`", ""), err
@@ -347,8 +363,8 @@ func (d *PeopleDesk) Click(ctx context.Context, payload []byte) (handled bool, e
 	if err != nil {
 		return true, fmt.Errorf("look up the workspace: %w", err)
 	}
-	if !org.HTTPEvents() {
-		return true, fmt.Errorf("%w: this workspace has its own Slack app, so a button of this one does nothing", ErrBadInput)
+	if d.otherApp(org) {
+		return true, fmt.Errorf("%w: another Slack app connects this workspace to statefs, so a button of this one does nothing", ErrBadInput)
 	}
 	c.At = d.clock.Now()
 	row, err := decisionEvent(org.Tenant, c)

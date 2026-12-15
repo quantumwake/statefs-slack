@@ -3,8 +3,8 @@
 # Slack refuses to create an app from a manifest that turns Socket Mode
 # on, or that subscribes to events with no request URL: Socket Mode needs
 # an app-level token, and that token can be made only after the app
-# exists. So this manifest creates the app with both off, and three
-# clicks after it turn them on (docs/install.md §1):
+# exists. So this manifest creates the app with both off, and the
+# steps after it turn them on (docs/install.md §1):
 #
 #   1. https://api.slack.com/apps -> Create New App -> From a manifest,
 #      pick the workspace, YAML tab, paste this file, Create.
@@ -15,7 +15,12 @@
 #      (docs/SPEC-0002-hosted.md) also wants app_uninstalled and
 #      tokens_revoked, so that it learns when the app is removed. Save Changes.
 #      With Socket Mode on, no request URL is asked for.
-#   4. Settings -> Install App -> Install to Workspace -> Allow.
+#   4. Only for the gateway (people talk to agents, docs/SPEC-0005):
+#      Features -> Slash Commands -> Create New Command: /statefs, hint
+#      "ask | agents | connect | disconnect | help". Slack adds the scope
+#      commands. Then Features -> Interactivity & Shortcuts -> On, for the
+#      form of /statefs ask and the Approve and Refuse buttons.
+#   5. Settings -> Install App -> Install to Workspace -> Allow.
 #      Bot User OAuth Token:                         xoxb-…  -> SLACK_BOT_TOKEN
 #
 # The app asks for no groups:*, im:* or mpim:* scope, so Slack itself keeps

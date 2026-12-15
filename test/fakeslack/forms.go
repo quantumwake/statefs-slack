@@ -164,7 +164,7 @@ func (f Form) Submission(team, agent, message string) ([]byte, error) {
 
 // controlForm sends the form that a user has open:
 //
-//	POST /control/form {"user","agent","text","signature"}
+//	POST /control/form {"user","agent","text","signature","via"}
 //
 // It answers {"status","body"}. The form closes when the gateway answers an
 // empty 200, as in Slack; "options" are the labels of the list.
@@ -187,7 +187,7 @@ func (s *Server) controlForm(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusConflict)
 		return
 	}
-	if s.sendInteraction(w, r, payload, raw["signature"]) {
+	if s.sendInteraction(w, r, payload, raw) {
 		s.mu.Lock()
 		delete(s.forms, raw["user"])
 		s.mu.Unlock()

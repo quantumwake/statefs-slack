@@ -90,7 +90,9 @@ type Server struct {
 	envelopes int
 	acked     map[string]bool
 	sent      map[string]bool
-	connected int // connections made so far
+	waiting   map[string]chan string // envelope → who waits for its ack (envelope.go)
+	scopes    string                 // the scopes of the bot token
+	connected int                    // connections made so far
 	closed    bool
 	stalled   bool           // new connections send hello, then never read (no pongs)
 	calls     map[string]int // Web API method → calls
@@ -130,6 +132,7 @@ func NewHandlerServer() *Server {
 		team: "T0FAKE", botUser: "U0BOT", botID: "B0BOT",
 		channels: map[string]Channel{}, users: map[string]User{},
 		messages: map[string][]Message{}, acked: map[string]bool{}, sent: map[string]bool{},
+		waiting: map[string]chan string{}, scopes: "channels:read,channels:history,chat:write,chat:write.customize,users:read,commands",
 		calls: map[string]int{}, codes: map[string]bool{}, slug: "fake",
 	}
 }
@@ -496,8 +499,9 @@ func (s *Server) web(h func(w http.ResponseWriter, p map[string]string)) http.Ha
 			return
 		}
 		s.mu.Lock()
-		revoked := s.botRevoked
+		revoked, scopes := s.botRevoked, s.scopes
 		s.mu.Unlock()
+		w.Header().Set("X-OAuth-Scopes", scopes)
 		if revoked {
 			fail(w, "token_revoked")
 			return
@@ -766,11 +770,18 @@ func (s *Server) socket(w http.ResponseWriter, r *http.Request) {
 			break
 		}
 		var ack struct {
-			EnvelopeID string `json:"envelope_id"`
+			EnvelopeID string          `json:"envelope_id"`
+			Payload    json.RawMessage `json:"payload"`
 		}
 		if json.Unmarshal(b, &ack) == nil && ack.EnvelopeID != "" {
 			s.mu.Lock()
 			s.acked[ack.EnvelopeID] = true
+			if wait := s.waiting[ack.EnvelopeID]; wait != nil {
+				select {
+				case wait <- string(ack.Payload):
+				default: // acked two times
+				}
+			}
 			s.mu.Unlock()
 		}
 	}

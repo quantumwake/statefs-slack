@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -31,11 +32,15 @@ type ListenerConfig struct {
 	// longer accepts the app-level token, or sends app_uninstalled or
 	// tokens_revoked (the gateway's worker sets it; v1 keeps trying).
 	StopOnRevoked bool
+	// Desk does the commands, the forms and the clicks of people. nil: a
+	// command is answered with a text that says so, and a click does nothing.
+	Desk Desk
 }
 
 // Listener is the Socket Mode listener: a driving adapter. It opens a
-// connection, acks every envelope at once, turns a message event into a
-// core.Message and gives it to the Sink. It reconnects when Slack
+// connection, acks every event at once, turns a message event into a
+// core.Message and gives it to the Sink. It gives a command, a form or a
+// click to the Desk, and the ack holds the answer. It reconnects when Slack
 // disconnects it (refresh_requested is routine) or the connection drops.
 type Listener struct {
 	c    *Client
@@ -112,6 +117,8 @@ type envelope struct {
 	EnvelopeID string          `json:"envelope_id"`
 	Reason     string          `json:"reason"`
 	Payload    json.RawMessage `json:"payload"`
+	// Answers tells that the ack may hold an answer for the person.
+	Answers bool `json:"accepts_response_payload"`
 }
 
 // session runs one connection until it ends. It answers the reason of a
@@ -139,6 +146,12 @@ func (l *Listener) session(ctx context.Context) (reason string, err error) {
 	stopPing := l.keepAlive(ctx, conn, dead)
 	defer stopPing()
 
+	// What people do is done beside the read loop. Each ends within
+	// answerIn, and the connection stays open for its answer.
+	var people sync.WaitGroup
+	defer people.Wait()
+	places := make(chan struct{}, maxAnswers)
+
 	for {
 		_, b, err := conn.Read(ctx)
 		if err != nil {
@@ -160,10 +173,23 @@ func (l *Listener) session(ctx context.Context) (reason string, err error) {
 		case "hello":
 			l.connected.Store(true)
 		case "disconnect":
+			people.Wait()
 			_ = conn.Close(websocket.StatusNormalClosure, "bye")
 			return env.Reason, nil
 		default:
 			if env.EnvelopeID == "" {
+				continue
+			}
+			if env.Type == envCommand || env.Type == envInteractive {
+				select {
+				case places <- struct{}{}:
+					people.Go(func() {
+						defer func() { <-places }()
+						l.answer(ctx, conn, env, team)
+					})
+				default: // too many at once: refuse, and keep no queue
+					l.ack(ctx, conn, env, busy(env.Type))
+				}
 				continue
 			}
 			// Ack first: Slack resends an envelope that is not acked in 3 s.

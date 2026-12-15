@@ -87,7 +87,7 @@ flowchart LR
 ## The setup steps
 
 1. In home, open **Plugins → Slack**. Click **Create the Slack app**. Slack opens, and the app is already filled in. Click **Create**.
-2. In Slack, turn on **Socket Mode** and make the app token. Add the events `message.channels`, `app_uninstalled` and `tokens_revoked`. Click **Install to Workspace**.
+2. In Slack, turn on **Socket Mode** and make the app token. Add the events `message.channels`, `app_uninstalled` and `tokens_revoked`. Create the slash command `/statefs` and turn on **Interactivity**, so that people can ask agents and approve. Click **Install to Workspace**.
 3. In home, paste the two tokens. Click **Connect**. home and the gateway make `slack-gateway` and its key.
 4. Click **Show a channel**. Pick a statefs channel and a Slack channel. All posts in that channel become visible to all people in the Slack workspace.
 

@@ -463,10 +463,9 @@ func TestSendAskChecksAgain(t *testing.T) {
 	}
 }
 
-// The worker of an organization with its own Slack app reads no inbox: a
-// question that went there would be lost with no word.
-func TestAskIsRefusedWhereTheWorkspaceHasItsOwnApp(t *testing.T) {
-	w, forms, inbox := askDesk(t)
+// ownApp gives the organization its own Slack app.
+func (w *deskWorld) ownApp(t *testing.T) {
+	t.Helper()
 	org, err := w.orgs.Get(bg, "ten")
 	if err != nil {
 		t.Fatal(err)
@@ -475,15 +474,40 @@ func TestAskIsRefusedWhereTheWorkspaceHasItsOwnApp(t *testing.T) {
 	if err := w.orgs.Put(bg, org); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := w.desk.Command(bg, askCommand("ask")); err != nil || !strings.Contains(got, "its own Slack app") || len(forms.Opened()) != 0 {
-		t.Fatalf("the command: %q, %v", got, err)
-	}
-	// a form that was open before the workspace changed its app
-	b, err := json.Marshal(core.Ask{ID: "V1", Team: "T1", Channel: "C1", User: "U1", Session: sessP, Text: "q"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if field, why, err := w.desk.SendAsk(bg, b); err != nil || field != core.AskFieldText || !strings.Contains(why, "its own Slack app") || inbox.Len() != 0 {
-		t.Fatalf("the form: %q %q, %v, %d rows", field, why, err, inbox.Len())
+}
+
+// A desk serves the workspaces of one kind of app: the statefs Slack app
+// over HTTPS, or an organization's own app over Socket Mode. A form opens
+// only for the app whose command asked for it.
+func TestAskIsForTheAppThatConnectsTheWorkspace(t *testing.T) {
+	const other = "another Slack app"
+	for name, c := range map[string]struct{ own, socket, works bool }{
+		"statefs app, HTTPS":  {false, false, true},
+		"own app, its socket": {true, true, true},
+		"own app, HTTPS":      {true, false, false},
+		"statefs app, socket": {false, true, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, forms, inbox := askDesk(t)
+			if c.own {
+				w.ownApp(t)
+			}
+			if c.socket {
+				w.desk.WithOwnApps()
+			}
+			got, err := w.desk.Command(bg, askCommand("ask"))
+			if err != nil || strings.Contains(got, other) == c.works || len(forms.Opened()) != map[bool]int{true: 1}[c.works] {
+				t.Fatalf("the command: %q, %v, %d forms", got, err, len(forms.Opened()))
+			}
+			// a form that was open before the workspace changed its app
+			_, why, err := w.desk.SendAsk(bg, form(t, core.Ask{ID: "V1", Team: "T1", Channel: "C1", User: "U1", Session: sessP, Text: "q"}))
+			if err != nil || strings.Contains(why, other) == c.works || inbox.Len() != map[bool]int{true: 1}[c.works] {
+				t.Fatalf("the form: %q, %v, %d rows", why, err, inbox.Len())
+			}
+			click := []byte(`{"id":"c1","team":"T1","channel":"C1","ts":"1.2","user":"U1","question":"` + question1 + `","decided":"approved"}`)
+			if handled, err := w.desk.Click(bg, click); !handled || (err == nil) != c.works || (err != nil && !errors.Is(err, core.ErrBadInput)) || inbox.Len() != map[bool]int{true: 2}[c.works] {
+				t.Fatalf("the click: %v, %v, %d rows", handled, err, inbox.Len())
+			}
+		})
 	}
 }

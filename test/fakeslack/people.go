@@ -120,29 +120,34 @@ func (s *Server) commandReply(w http.ResponseWriter, r *http.Request) {
 // commands address of the gateway, next to its events address, as Slack
 // does:
 //
-//	POST /control/command {"user","channel","text","signature"}
+//	POST /control/command {"user","channel","text","signature","via"}
 //
-// signature is as in /control/event. It answers {"status", "body"}.
+// signature is as in /control/event. With via "socket" the command goes on
+// the socket, with no signature: the workspace has its own app. It answers {"status", "body"}.
 func (s *Server) controlCommand(w http.ResponseWriter, r *http.Request) {
 	raw := map[string]string{}
 	if json.NewDecoder(r.Body).Decode(&raw) != nil {
 		http.Error(w, "not JSON", http.StatusBadRequest)
 		return
 	}
+	payload := s.CommandPayload(raw["channel"], raw["user"], raw["text"])
+	if raw["via"] == viaSocket {
+		s.replyEnvelope(w, "slash_commands", payload)
+		return
+	}
 	s.mu.Lock()
-	events, secret, team, api := s.eventsURL, s.eventsSecret, s.team, s.URL
+	events, secret := s.eventsURL, s.eventsSecret
 	s.mu.Unlock()
 	target, ok := strings.CutSuffix(events, "/events")
 	if !ok {
 		http.Error(w, "no events address: start the fake with --events-url", http.StatusConflict)
 		return
 	}
-	body := url.Values{
-		"channel_id": {raw["channel"]}, "trigger_id": {s.trigger(raw["user"])},
-		"token": {"fake"}, "team_id": {team}, "user_id": {raw["user"]}, "command": {"/statefs"}, "text": {raw["text"]}, "api_app_id": {"A0FAKE"},
-		"response_url": {strings.TrimSuffix(api, "/api/") + "/commands/" + raw["user"]},
-	}.Encode()
-	status, answer, err := signedPost(r, target+"/commands", "application/x-www-form-urlencoded", secret, raw["signature"], []byte(body))
+	form := url.Values{}
+	for k, v := range payload {
+		form.Set(k, v)
+	}
+	status, answer, err := signedPost(r, target+"/commands", "application/x-www-form-urlencoded", secret, raw["signature"], []byte(form.Encode()))
 	if err != nil {
 		http.Error(w, "the commands address did not answer: "+err.Error(), http.StatusBadGateway)
 		return

@@ -52,6 +52,10 @@
 #               and Socket Mode off, and an enrollment URL of another host
 #               (bad_request); CORS allows home only; the secrets in
 #               Postgres are sealed and no log holds a token
+#   socket      org B has its own Slack app, so /statefs, its form and a
+#               click on Approve go on its Socket Mode connection: connect,
+#               ask and approve work there, and the statefs Slack app cannot
+#               ask in that workspace
 #   revoke      the bot token of org A is revoked: A's bridge stops and A is
 #               marked disconnected, and B goes on mirroring
 #   disconnect  org A disconnects: its rows are gone from Postgres (and B's
@@ -108,7 +112,7 @@
 #   STATEFS_DIR=../statefs test/e2e/gateway.sh down             # delete the cluster
 #
 # Steps: up dns image fake tenants chart connect selfservice reconnect mirror
-# isolation revoke disconnect uninstall oauth oauth-guard events talk oauth-mirror (in that
+# isolation socket revoke disconnect uninstall oauth oauth-guard events talk oauth-mirror (in that
 # order), and logs (for a failed run) and down. The scenario steps share the cluster's state: run
 # them in order.
 #
@@ -1199,6 +1203,58 @@ step_talk() {
   echo "PASS talk: an admin ended the connection, and the same reply addresses nobody"
 }
 
+# ---- socket: /statefs, its form and the buttons of an org with its own Slack app ------------------------------------
+# on_socket <path> <json object>: a control call whose command, form or click goes on the Socket Mode connection.
+on_socket() { slack_post globex "$1" "$(jq -c '. + {via:"socket"}' <<<"$2")"; }
+step_socket() {
+  guard
+  ensure_fake
+  say "socket: /statefs, its form and the buttons for org $B, which has its own Slack app"
+  local tb out code member s=33333333-cccc-4ccc-8ccc-000000000003 perms="/v1/slack/links/$B_OPS/permissions" q_ts
+  tb=$(tok "$B" admin)
+  b_cmd() { on_socket /control/command "$(jq -nc --arg u "$B_USER" --arg c "$B_CH_OPS" --arg t "$1" '{user:$u,channel:$c,text:$t}')"; }
+  agent_row "$B" "$B_OPS" "$(eid 61)" "ops-$RUN" "$s" "agent ops is here $RUN"
+  b_posted() { [ "$(posted_q globex '[.[] | select((.text // "") | contains("'"$1"'"))] | length')" = 1 ]; }
+  wait_until 60 "the agent's post in Slack" b_posted "agent ops is here $RUN"
+
+  out=$(b_cmd ask); [ "$(jq -r .status <<<"$out")" = 200 ] || fail "/statefs on the socket got no ack: $out"
+  jq -r .body <<<"$out" | grep -q '/statefs connect' || fail "a person who is not connected was answered $out"
+  out=$(b_cmd connect)
+  code=$(jq -r '.body | fromjson | .text' <<<"$out" | sed -n 's/.*#code=\([A-Za-z0-9_-]*\).*/\1/p')
+  [ "${#code}" = 43 ] || fail "no code in the answer of /statefs connect: $out"
+  gw "$tb" POST /v1/slack/people "{\"code\":\"$code\"}"; expect 200 "connect"
+  member=$(jq -r .member <<<"$HTTP_BODY")
+  gw "$tb" PUT "$perms" "$(jq -nc --arg u "$B_USER" --arg m "$member" '{talk:{mode:"selected",users:[{slack_user:$u,member:$m}]},approve:{mode:"selected",users:[{slack_user:$u,member:$m}]}}')"
+  expect 200 "give Talk and Approve"
+  echo "PASS socket connect: /statefs connect is answered on the socket, and $B_USER is $member"
+
+  b_listed() { b_cmd agents | jq -r .body | grep -q "ops-$RUN"; }
+  wait_until 60 "the agent in /statefs agents" b_listed
+  out=$(b_cmd "ask ops-$RUN"); [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "/statefs ask was answered $out"
+  out=$(on_socket /control/form "$(jq -nc --arg u "$B_USER" --arg a "ops-$RUN" '{user:$u,agent:$a,text:" "}')")
+  jq -r .body <<<"$out" | grep -q '"response_action":"errors"' || fail "an empty question was answered $out"
+  out=$(on_socket /control/form "$(jq -nc --arg u "$B_USER" --arg a "ops-$RUN" --arg t "asked on the socket $RUN" '{user:$u,agent:$a,text:$t}')")
+  [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "the form was answered $out"
+  b_asked() { rows_ok "$B" "$B_OPS" '[.[] | select((c|.text) == "asked on the socket '"$RUN"'" and .to == "'"$s"'")] | length == 1'; }
+  wait_until 60 "the question for the agent" b_asked
+  # the same command, signed by the statefs Slack app, is for another app's workspace
+  out=$(slack_post globex /control/command "$(jq -nc --arg u "$B_USER" --arg c "$B_CH_OPS" '{user:$u,channel:$c,text:"ask"}')")
+  jq -r .body <<<"$out" | grep -q 'another Slack app' || fail "the statefs app opened a form in a workspace with its own app: $out"
+  echo "PASS socket ask: the form keeps an empty question open with a reason; a sent question is one post to the agent; the statefs Slack app cannot ask there"
+
+  agent_row "$B" "$B_OPS" "$(eid 62)" "ops-$RUN" "$s" "may I restart $RUN" post.question '["approve"]'
+  q_ts() { slack_get globex "/control/messages?channel=$B_CH_OPS" | jq -r '[.messages[] | select((.text // "") | contains("may I restart '"$RUN"'"))][0].ts // ""'; }
+  b_has_q() { [ -n "$(q_ts)" ]; }
+  wait_until 60 "the question in Slack" b_has_q
+  out=$(on_socket /control/click "$(jq -nc --arg u "$B_USER" --arg c "$B_CH_OPS" --arg ts "$(q_ts)" '{user:$u,button:"Approve",channel:$c,ts:$ts}')")
+  [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "the click was answered $out"
+  b_answered() { rows_ok "$B" "$B_OPS" '[.[] | select((.reply_to // "") == "'"$(eid 62)"'" and .kind == "post.answer" and (c|.slack.decision) == "approved" and .to == "'"$s"'")] | length == 1'; }
+  wait_until 60 "the answer to the agent" b_answered
+  [ "$(psql "SELECT count(*) FROM inbox")" = 0 ] || fail "a question or a click is still in the inbox"
+  gw "$tb" DELETE "/v1/slack/people/$B_USER"; expect 204 "remove the connection"
+  echo "PASS socket: for an org with its own Slack app, connect, ask and approve work on the Socket Mode connection, and the inbox is empty"
+}
+
 step_oauth-mirror() {
   guard
   ensure_fake
@@ -1249,10 +1305,10 @@ step_down() {
   make -C "$STATEFS_DIR" down NAME="$NAME"
 }
 
-STEPS="${*:-up dns image fake tenants chart connect selfservice reconnect mirror isolation revoke disconnect uninstall oauth oauth-guard events talk oauth-mirror}"
+STEPS="${*:-up dns image fake tenants chart connect selfservice reconnect mirror isolation socket revoke disconnect uninstall oauth oauth-guard events talk oauth-mirror}"
 for step in $STEPS; do
   case "$step" in
-    up|dns|image|fake|tenants|chart|connect|selfservice|reconnect|mirror|isolation|revoke|disconnect|uninstall|oauth|events|talk|logs|down) "step_$step" ;;
+    up|dns|image|fake|tenants|chart|connect|selfservice|reconnect|mirror|isolation|socket|revoke|disconnect|uninstall|oauth|events|talk|logs|down) "step_$step" ;;
     oauth-mirror) step_oauth-mirror ;;
     oauth-guard) step_oauth-guard ;;
     *) fail "unknown step $step" ;;

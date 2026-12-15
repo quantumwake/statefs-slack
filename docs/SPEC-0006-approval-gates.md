@@ -96,7 +96,7 @@ parley post <channel> --kind question --tags approve --text 'May I merge acme/ap
 - Say the exact thing, with the commit. The person approves the text that they see, and nothing more. A new commit is a new question.
 - The gateway shows the buttons only when the post has a full session id, and Slack can show the whole text. A person must not approve a text that was cut.
 - The message shows the account that the agent really wrote with (the writer stamp), because an agent chooses its own name.
-- An organization with its own Slack app (Socket Mode) sees no buttons. Its clicks do not come to this gateway.
+- An organization with its own Slack app (Socket Mode) sees the buttons when its app has the command `/statefs` and Interactivity is on. Its clicks come on the app's socket (SPEC-0005 §12).
 
 ## A3. What the agent gets
 
