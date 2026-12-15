@@ -1,0 +1,24 @@
+# The chart's values for the kind e2e (test/e2e/run.sh). statefs runs in the
+# same kind cluster behind ingress-nginx, which listens on port 80 inside
+# the cluster; run.sh points *.statefs.localhost at it. Slack is the fake
+# in the namespace slack-e2e.
+slack:
+  apiURL: http://fakeslack.slack-e2e.svc.cluster.local:8080/api
+networkPolicy:
+  egress:
+    statefs:
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports: [80]
+    slack:
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: slack-e2e
+      ports: [8080]
+# A shorter link recheck, so the revoke step does not wait 5 minutes. The
+# default (5m) is the spec's; this is the e2e's only change of timing.
+timing:
+  linkRecheck: 15s

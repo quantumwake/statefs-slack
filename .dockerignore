@@ -1,0 +1,7 @@
+.git
+bin
+dist
+coverage.out
+deploy
+docs
+test/e2e

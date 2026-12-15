@@ -1,0 +1,112 @@
+name: e2e
+# The kind end to end of SPEC §9 (test/e2e/run.sh): statefs on kind from
+# its own `make install`, the fake Slack (test/fakeslack), this chart with
+# the bridge built from this commit, then out, in, thread, delete, kinds,
+# echo, private, restart and revoke (every step of run.sh); then the
+# gateway's (test/e2e/gateway.sh, SPEC-0002 §9 step 5): two organizations,
+# each with its own fake Slack workspace. It needs no secrets and sends nothing off the runner.
+# It runs on main and by hand (workflow_dispatch), not on pull requests.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  kind:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    env:
+      KIND_VERSION: v0.27.0
+      HELM_VERSION: v3.19.0
+      KUBECTL_VERSION: v1.32.3
+      # statefs main at the commit the e2e was first proven on. v0.7.1 is
+      # older: fe3f2c1 has 3,000 more lines in 38 files.
+      STATEFS_REF: fe3f2c1a13a1fad61ca17fd6571e01f9a0721d07
+      STATEFS_DIR: ${{ github.workspace }}/statefs
+      SS_E2E_LOGS: ${{ github.workspace }}/e2e-logs
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: quantumwake/statefs
+          ref: ${{ env.STATEFS_REF }}
+          path: statefs
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with:
+          go-version-file: go.mod
+          cache: true
+      # statefs's make install checks its demo with its Python client.
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: "3.13"
+      - name: Free disk space
+        run: |
+          # statefs builds six images and kind copies each into its node;
+          # the runner's free disk is not enough without this.
+          df -h /
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL /usr/local/share/boost
+          docker system prune -af >/dev/null
+          df -h /
+      - name: Fit statefs on a 2-vCPU runner
+        run: |
+          # A private repository's ubuntu-latest has 2 vCPU and 7 GB. The
+          # statefs kind stack requests about 1.5 CPU, plus 1 CPU for the
+          # query service alone (its requests default to its limits), so
+          # the query pod never schedules. statefs has no smaller profile:
+          # lower that one request in this runner's checkout only.
+          set -eu
+          f="$STATEFS_DIR/deploy/charts/statefs/values-kind.yaml"
+          anchor='    corsOrigins: http://home.statefs.localhost'
+          grep -qxF "$anchor" "$f" || { echo "the anchor line moved in $f"; exit 1; }
+          awk -v a="$anchor" '{ print } $0 == a { print "    resources: {requests: {cpu: 100m, memory: 256Mi}, limits: {cpu: \"1\", memory: 768Mi}}" }' "$f" > "$f.new"
+          mv "$f.new" "$f"
+          sed -n '/^  query:/,/^  [a-z]/p' "$f"
+      - name: Install kind, kubectl and helm
+        run: |
+          set -eu
+          curl -fsSLo "$RUNNER_TEMP/kind" "https://kind.sigs.k8s.io/dl/${KIND_VERSION}/kind-linux-amd64"
+          sudo install -m 0755 "$RUNNER_TEMP/kind" /usr/local/bin/kind
+          curl -fsSLo "$RUNNER_TEMP/kubectl" "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl"
+          sudo install -m 0755 "$RUNNER_TEMP/kubectl" /usr/local/bin/kubectl
+          curl -fsSL "https://get.helm.sh/helm-${HELM_VERSION}-linux-amd64.tar.gz" | tar -xz -C "$RUNNER_TEMP"
+          sudo install -m 0755 "$RUNNER_TEMP/linux-amd64/helm" /usr/local/bin/helm
+          kind version && kubectl version --client && helm version --short
+          nproc && free -g
+      - name: e2e (up, dns, image, fake, identity, chart, out, in, thread, delete, kinds, echo, private, restart, revoke)
+        run: |
+          set -o pipefail
+          test/e2e/run.sh 2>&1 | tee e2e.log
+      - name: Delete the bridge's kind cluster, to make room for the gateway's
+        run: test/e2e/run.sh down
+      - name: gateway e2e (up, dns, image, fake, tenants, chart, connect, selfservice, mirror, isolation, revoke, disconnect, uninstall, oauth, events, talk, oauth-mirror)
+        # SPEC-0002 §9 step 5: two organizations on a second kind cluster,
+        # each with its own fake Slack workspace, through the gateway API.
+        run: |
+          set -o pipefail
+          test/e2e/gateway.sh 2>&1 | tee gateway-e2e.log
+      - name: Collect logs
+        if: failure()
+        run: |
+          test/e2e/run.sh logs || true
+          GW_E2E_LOGS="$GITHUB_WORKSPACE/e2e-logs/gateway" test/e2e/gateway.sh logs || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: failure()
+        with:
+          name: e2e-logs
+          path: |
+            e2e.log
+            gateway-e2e.log
+            e2e-logs/
+          retention-days: 7
+      - name: Delete the kind clusters
+        if: always()
+        run: |
+          test/e2e/run.sh down || true
+          test/e2e/gateway.sh down || true

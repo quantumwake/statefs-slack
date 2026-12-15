@@ -1,0 +1,101 @@
+{{- $port := include "gw.port" . -}}
+{{- $sel := dict "root" . "component" "worker" -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-worker
+  labels:
+    {{- include "gw.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  # One replica, and Recreate: two workers never run at once, because one
+  # bridge for each organization keeps its journal correct.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "gw.selector" $sel | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "gw.selector" $sel | nindent 8 }}
+      annotations:
+        {{- if and .Values.metrics.scrapeAnnotations (or (not .Values.networkPolicy.enabled) .Values.metrics.from) }}
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ $port | quote }}
+        prometheus.io/path: /metrics
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ .Release.Name }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "gw.podSecurityContext" . | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: worker
+          image: {{ include "gw.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - gateway
+            - worker
+            - --listen=:{{ $port }}
+            - --directory={{ .Values.statefs.directory }}
+            - --slack-api={{ .Values.slack.apiURL }}
+            - --durability={{ .Values.worker.durability }}
+            - --resync={{ .Values.worker.resync }}
+            - --link-recheck={{ .Values.worker.linkRecheck }}
+            - --catch-up={{ .Values.worker.catchUp }}
+            - --paused-retry={{ .Values.worker.pausedRetry }}
+          env:
+            {{- include "gw.env" . | nindent 12 }}
+          ports:
+            - name: http
+              containerPort: {{ $port }}
+          securityContext:
+            {{- include "gw.containerSecurityContext" . | nindent 12 }}
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          # /readyz: the worker watches the store.
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+          {{- with .Values.worker.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-worker
+  labels:
+    {{- include "gw.labels" . | nindent 4 }}
+    app.kubernetes.io/component: worker
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "gw.selector" $sel | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http

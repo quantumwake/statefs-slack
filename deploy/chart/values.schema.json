@@ -1,0 +1,75 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "statefs-slack values",
+  "type": "object",
+  "required": ["statefs", "links"],
+  "properties": {
+    "statefs": {
+      "type": "object",
+      "required": ["directory"],
+      "properties": {
+        "directory": {
+          "type": "string",
+          "pattern": "^https?://[^/ ]+",
+          "description": "Required. The statefs directory's URL, for example https://directory.statefs.io."
+        },
+        "username": {"type": "string"},
+        "tenant": {"type": "string"},
+        "durability": {"enum": ["async", "sync"]}
+      }
+    },
+    "slack": {
+      "type": "object",
+      "properties": {
+        "apiURL": {"type": "string", "pattern": "^https?://[^/ ]+"},
+        "existingSecret": {"type": "string", "minLength": 1},
+        "botTokenKey": {"type": "string", "minLength": 1},
+        "appTokenKey": {"type": "string", "minLength": 1}
+      }
+    },
+    "links": {
+      "type": "array",
+      "minItems": 1,
+      "description": "Required. At least one link: a conversation's display name and a Slack channel id.",
+      "items": {
+        "type": "object",
+        "required": ["conversation", "channel"],
+        "properties": {
+          "conversation": {"type": "string", "minLength": 1},
+          "channel": {"type": "string", "pattern": "^[A-Z0-9]+$"},
+          "kinds": {"type": "array", "items": {"type": "string"}}
+        },
+        "additionalProperties": false
+      }
+    },
+    "out": {
+      "type": "object",
+      "properties": {
+        "kinds": {"type": "array", "items": {"type": "string"}},
+        "maxBytes": {"type": "integer", "minimum": 1, "maximum": 11800}
+      }
+    },
+    "in": {
+      "type": "object",
+      "properties": {
+        "perUserPerMinute": {"type": "integer", "minimum": 1},
+        "maxBytes": {"type": "integer", "minimum": 1}
+      }
+    },
+    "identity": {
+      "type": "object",
+      "properties": {"secretName": {"type": "string", "minLength": 1}}
+    },
+    "enroll": {
+      "type": "object",
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "urlSecretName": {"type": "string", "minLength": 1},
+        "activeDeadlineSeconds": {"type": "integer", "minimum": 1}
+      }
+    },
+    "networkPolicy": {"type": "object", "properties": {"enabled": {"type": "boolean"}}},
+    "serviceMonitor": {"type": "object", "properties": {"enabled": {"type": "boolean"}}},
+    "service": {"type": "object", "properties": {"enabled": {"type": "boolean"}}}
+  }
+}

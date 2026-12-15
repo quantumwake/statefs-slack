@@ -1,0 +1,122 @@
+name: ci
+# Vets and race-tests every package (internal/archtest, the hexagonal
+# boundaries, is among them), runs govulncheck, holds the coverage gate
+# (SPEC §9: 95% of statements in internal/), checks the licenses, and lints
+# and renders the chart. It runs on main and by hand (workflow_dispatch),
+# not on pull requests: test a branch locally with `make fmt test cover
+# license-check vuln lint` before you open the PR. On main, the badge job
+# redraws badges/coverage.svg after the tests pass.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    outputs:
+      pct: ${{ steps.pct.outputs.pct }}
+    # The Postgres adapter's conformance suite runs against a real Postgres.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: pw
+        ports: ['5432:5432']
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+    env:
+      STATEFS_SLACK_TEST_PG: postgres://postgres:pw@localhost:5432/postgres?sslmode=disable
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
+        with: { go-version-file: go.mod }
+      - name: gofmt
+        run: make fmt
+      - name: vet
+        run: go vet ./...
+      - name: test (race, twice), with the architecture test and the Postgres adapter on the service above
+        run: go test -race -count=2 ./...
+      - name: license check (AGPL-3.0 compatible modules; only the Apache-2.0 statefs packages linked)
+        run: make license-check
+      - name: govulncheck (no known vulnerability that the code reaches, in the modules or the standard library)
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
+      - name: coverage gate
+        run: make cover
+      - name: coverage summary
+        run: |
+          go tool cover -func=coverage.out | awk '/^total:/ {print "### Test coverage: " $3}' >> "$GITHUB_STEP_SUMMARY"
+      # The number for the badge job: the same total, without the percent sign.
+      - name: coverage number
+        id: pct
+        run: |
+          # GitHub runs this as bash -e with no pipefail: set it, so that a
+          # failing go tool cover cannot hide behind awk.
+          set -o pipefail
+          pct=$(go tool cover -func=coverage.out | awk '/^total:/ { sub("%","",$3); print $3 }')
+          [ -n "$pct" ] || { echo "no coverage total" >&2; exit 1; }
+          echo "pct=$pct" >> "$GITHUB_OUTPUT"
+
+  chart:
+    runs-on: ubuntu-latest
+    env:
+      # statefs.directory and links are required values; these are
+      # placeholders for the renders only.
+      SET: --set statefs.directory=https://directory.example.com --set links[0].conversation=statefs --set links[0].channel=C0123456789 --set statefs.username=slack-gateway
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: azure/setup-helm@1a275c3b69536ee54be43f2070a358922e12c8d4 # v4
+        with: { version: v3.19.0 }
+      - name: lint
+        run: helm lint deploy/chart $SET
+      - name: template (enroll Job on and off, two links, NetworkPolicy off, ServiceMonitor, scrape peers)
+        run: |
+          set -eu
+          helm template ss deploy/chart $SET >/dev/null
+          helm template ss deploy/chart $SET --set enroll.enabled=false >/dev/null
+          helm template ss deploy/chart $SET --set 'links[1].conversation=general' --set 'links[1].channel=C0987654321' >/dev/null
+          helm template ss deploy/chart $SET --set 'links[0].kinds={post.report,post.claim}' >/dev/null
+          helm template ss deploy/chart $SET --set networkPolicy.enabled=false >/dev/null
+          helm template ss deploy/chart $SET --set serviceMonitor.enabled=true >/dev/null
+          helm template ss deploy/chart $SET --set networkPolicy.scrape.enabled=true >/dev/null
+      - name: a chart with a required value missing does not render
+        run: |
+          set -u
+          if helm template ss deploy/chart --set statefs.directory=https://d.example >/dev/null 2>&1; then echo "rendered with no links"; exit 1; fi
+          if helm template ss deploy/chart --set 'links[0].conversation=a' --set 'links[0].channel=C1' >/dev/null 2>&1; then echo "rendered with no statefs.directory"; exit 1; fi
+      - name: the gateway chart (lint, template, and its refusals)
+        run: make lint-gateway
+
+  # Redraws badges/coverage.svg. It runs on main only, and only after the
+  # tests passed. It is the only job that may write to the repository.
+  badge:
+    name: Coverage badge (main only)
+    needs: [test]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Write badges/coverage.svg and commit it when it changed
+        env:
+          PCT: ${{ needs.test.outputs.pct }}
+        run: |
+          scripts/coverage-badge.sh "$PCT" badges/coverage.svg
+          if git diff --quiet -- badges/coverage.svg; then echo "badge unchanged"; exit 0; fi
+          git config user.name  "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add badges/coverage.svg
+          git commit -m "ci: coverage badge ${PCT}% [skip ci]"
+          # main may have moved during the run, or be protected; either way
+          # the badge waits for the next run rather than turning the job red.
+          git pull --rebase origin main && git push origin HEAD:main \
+            || echo "::warning::coverage badge not pushed (main moved or is protected)"

@@ -1,0 +1,84 @@
+# The statefs Slack app of Add to Slack (docs/SPEC-0003-add-to-slack.md §5).
+#
+# One Slack app serves every workspace of a hosted gateway: each workspace
+# that clicks "Add to Slack" in home installs this same app. Nobody makes a
+# Slack app of their own, and nobody copies a token. Whoever runs a gateway
+# makes this app once, so that the gateway has its client id, client secret
+# and signing secret.
+#
+# Do these steps in this order:
+#
+#   1. Run the gateway first, with no Slack values. The routes of Add to
+#      Slack answer 404 until the client id is set; that is expected.
+#   2. https://api.slack.com/apps -> Create New App -> From a manifest. Pick
+#      the workspace that owns the app, YAML tab, paste this file, Create.
+#      Slack saves the request URL below with no check, because the app
+#      has no signing secret in the gateway yet. Slack does check it on a
+#      later save, and when you turn events on: do step 3 first.
+#   3. Basic Information -> App Credentials. Copy three values: the client
+#      id (public), the client secret and the signing secret. Give them to
+#      the gateway: the client id as slackApp.clientId, and the two secrets
+#      in the Secret that slackApp.existingSecret names (keys client-secret
+#      and signing-secret). The chart never makes that Secret and never
+#      holds the values. Then upgrade the gateway.
+#   4. Features -> Event Subscriptions -> make Slack check the request URL
+#      ("Verified" appears). The gateway answers the check only after step 3.
+#   5. Settings -> Manage Distribution -> "Remove Hard Coded Information"
+#      check, then "Activate Public Distribution". This is what lets any
+#      workspace install the app. Slack does not review it. (A listing in
+#      the Slack Marketplace is a later step, and Slack reviews that.)
+#   6. Test: in home, Plugins -> Slack -> Add to Slack, in a workspace of
+#      your own.
+#
+# When this file changes: api.slack.com/apps -> your app -> App Manifest,
+# paste it, Save Changes. A workspace that installed the app before must
+# approve a new scope: in home, Plugins -> Slack -> Add to Slack again. Until
+# then it has no /statefs command; everything else goes on as before.
+#
+# The scopes are the seven that the gateway needs. There is no groups:*, im:*
+# or mpim:* scope, so Slack itself keeps private channels and direct
+# messages away from the app. channels:join lets the bot join a public
+# channel itself when someone adds a link, so nobody needs /invite.
+#
+# Socket Mode is off: Slack sends the events to the request URL over HTTPS
+# (an app that many workspaces install must do this). Token rotation is
+# off: the bot token does not expire.
+display_information:
+  name: statefs
+  description: Mirrors public statefs conversations into a Slack channel, and your replies back.
+  background_color: "#1f2937"
+features:
+  bot_user:
+    display_name: statefs
+    always_online: true
+  slash_commands:
+    - command: /statefs       # SPEC-0005: ask an agent, and connect a Slack user to a statefs account
+      url: https://slack-gw.statefs.io/slack/commands
+      description: Ask an agent, see the agents, or connect your statefs account
+      usage_hint: "ask | agents | connect | disconnect | help"
+      should_escape: false
+oauth_config:
+  redirect_urls:
+    - https://slack-gw.statefs.io/slack/oauth/callback
+  scopes:
+    bot:
+      - channels:read          # conversations.info and .list: the public check (SPEC §4.1)
+      - channels:history       # message events, conversations.history and .replies in public channels
+      - channels:join          # the bot joins a public channel when a link is added
+      - chat:write             # post
+      - chat:write.customize   # post under the author's name
+      - users:read             # the name of a Slack user, and the search for one
+      - commands               # the command /statefs
+settings:
+  interactivity:              # the form of /statefs ask
+    is_enabled: true
+    request_url: https://slack-gw.statefs.io/slack/interactions
+  event_subscriptions:
+    request_url: https://slack-gw.statefs.io/slack/events
+    bot_events:
+      - message.channels
+      - app_uninstalled
+      - tokens_revoked
+  org_deploy_enabled: false
+  socket_mode_enabled: false
+  token_rotation_enabled: false

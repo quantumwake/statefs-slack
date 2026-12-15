@@ -1,0 +1,104 @@
+{{- $port := include "statefs-slack.port" . -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "statefs-slack.labels" . | nindent 4 }}
+spec:
+  # One replica, and Recreate: two bridges never run at once, because one
+  # replica keeps the journal correct (SPEC §4.8).
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "statefs-slack.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "statefs-slack.selectorLabels" . | nindent 8 }}
+      annotations:
+        # A config change rolls the pod.
+        checksum/config: {{ include (print $.Template.BasePath "/configmap.yaml") . | sha256sum }}
+        {{- if .Values.metrics.scrapeAnnotations }}
+        prometheus.io/scrape: "true"
+        prometheus.io/port: {{ $port | quote }}
+        prometheus.io/path: /metrics
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ .Release.Name }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        fsGroup: 65532
+        seccompProfile: { type: RuntimeDefault }
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: bridge
+          image: {{ include "statefs-slack.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args: ["run", "--config", "/etc/statefs-slack/config.yaml"]
+          env:
+            - name: SLACK_BOT_TOKEN
+              valueFrom:
+                secretKeyRef: { name: {{ .Values.slack.existingSecret | quote }}, key: {{ .Values.slack.botTokenKey | quote }} }
+            - name: SLACK_APP_TOKEN
+              valueFrom:
+                secretKeyRef: { name: {{ .Values.slack.existingSecret | quote }}, key: {{ .Values.slack.appTokenKey | quote }} }
+          ports:
+            - name: http
+              containerPort: {{ $port }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: ["ALL"] }
+          # /healthz: the process is up. /readyz: at least one link runs.
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: config
+              mountPath: /etc/statefs-slack
+              readOnly: true
+            - name: identity
+              mountPath: /var/run/statefs-slack
+              readOnly: true
+      volumes:
+        - name: config
+          configMap:
+            name: {{ .Release.Name }}
+        - name: identity
+          secret:
+            secretName: {{ .Values.identity.secretName }}
+            defaultMode: 0440
+            items:
+              - key: identity
+                path: identity
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}

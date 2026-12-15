@@ -1,0 +1,109 @@
+{{- $port := include "gw.port" . -}}
+{{- $sel := dict "root" . "component" "api" -}}
+{{- if .Values.slackApp.clientId }}
+{{- if not .Values.slackApp.homeURL }}{{ fail "slackApp.clientId needs slackApp.homeURL: where the install callback sends the admin back to" }}{{ end }}
+{{- if not .Values.slackApp.publicURL }}{{ fail "slackApp.clientId needs slackApp.publicURL: the gateway's public address, for the redirect address of the Slack app" }}{{ end }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}-api
+  labels:
+    {{- include "gw.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  replicas: {{ .Values.api.replicas }}
+  selector:
+    matchLabels:
+      {{- include "gw.selector" $sel | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "gw.selector" $sel | nindent 8 }}
+      annotations:
+        {{- if .Values.metrics.scrapeAnnotations }}
+        prometheus.io/scrape: "false"
+        {{- end }}
+        {{- with .Values.podAnnotations }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+    spec:
+      serviceAccountName: {{ .Release.Name }}
+      automountServiceAccountToken: false
+      securityContext:
+        {{- include "gw.podSecurityContext" . | nindent 8 }}
+      {{- with .Values.imagePullSecrets }}
+      imagePullSecrets:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      containers:
+        - name: api
+          image: {{ include "gw.image" . | quote }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          args:
+            - gateway
+            - api
+            - --listen=:{{ $port }}
+            - --directory={{ .Values.statefs.directory }}
+            - --slack-api={{ .Values.slack.apiURL }}
+            - --origins={{ join "," .Values.api.origins }}
+            - --max-body={{ .Values.api.maxBody }}
+            - --link-wait={{ .Values.api.linkWait }}
+            - --trusted-proxy-hops={{ .Values.api.trustedProxyHops }}
+            {{- if .Values.slackApp.clientId }}
+            - --slack-client-id={{ .Values.slackApp.clientId }}
+            - --home-url={{ .Values.slackApp.homeURL }}
+            - --public-url={{ .Values.slackApp.publicURL }}
+            {{- with .Values.slackApp.authorizeURL }}
+            - --slack-authorize-url={{ . }}
+            {{- end }}
+            {{- end }}
+          env:
+            {{- include "gw.env" . | nindent 12 }}
+            {{- if .Values.slackApp.clientId }}
+            {{- include "gw.slackAppEnv" . | nindent 12 }}
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ $port }}
+          securityContext:
+            {{- include "gw.containerSecurityContext" . | nindent 12 }}
+          livenessProbe:
+            httpGet: { path: /healthz, port: http }
+            periodSeconds: 10
+          # /readyz: the database answers.
+          readinessProbe:
+            httpGet: { path: /readyz, port: http }
+            periodSeconds: 5
+          {{- with .Values.api.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- with .Values.affinity }}
+      affinity:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-api
+  labels:
+    {{- include "gw.labels" . | nindent 4 }}
+    app.kubernetes.io/component: api
+spec:
+  type: ClusterIP
+  selector:
+    {{- include "gw.selector" $sel | nindent 4 }}
+  ports:
+    - name: http
+      port: {{ .Values.service.port }}
+      targetPort: http

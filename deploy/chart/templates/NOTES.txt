@@ -1,0 +1,36 @@
+statefs-slack {{ .Chart.AppVersion }} is installed as "{{ .Release.Name }}" in {{ .Release.Namespace }}.
+It mirrors {{ len .Values.links }} public conversation(s) with Slack channel(s):
+{{- range .Values.links }}
+  {{ .conversation }}  <->  {{ .channel }}
+{{- end }}
+
+Before the bridge can run, three things are done by people, in this order
+(docs/install.md has the commands):
+
+1. The Slack app. Create it in the workspace from deploy/slack-app-manifest.yaml,
+   then turn on Socket Mode and the message.channels event (docs/install.md §1),
+   install it, and put the bot token (xoxb-) and the app-level token with
+   connections:write (xapp-) in the Secret "{{ .Values.slack.existingSecret }}", under the keys
+   {{ .Values.slack.botTokenKey }} and {{ .Values.slack.appTokenKey }}. Then invite the bot to each linked channel
+   (/invite @statefs). A channel the bot is not in is refused.
+
+2. The statefs identity. {{ if .Values.enroll.enabled -}}
+The enroll Job made the key of "{{ .Values.statefs.username }}" into the Secret
+   "{{ .Values.identity.secretName }}" from the enrollment URL in "{{ .Values.enroll.urlSecretName }}". If it failed, mint a new URL and see docs/install.md.
+{{- else -}}
+enroll.enabled is false: run `statefs-slack enroll --out identity.json` and put
+   the file in the Secret "{{ .Values.identity.secretName }}", under the key "identity".
+{{- end }}
+
+3. The grants. The owner of each public conversation grants read and write on
+   it to the identity "{{ .Values.statefs.username | default "slack-gateway" }}". The grant is what makes a conversation public:
+   without it the link is refused. Everything in a linked conversation becomes
+   visible to the whole Slack workspace.
+
+Check the bridge:
+
+  kubectl -n {{ .Release.Namespace }} get pods -l app.kubernetes.io/instance={{ .Release.Name }},app.kubernetes.io/component=bridge
+  kubectl -n {{ .Release.Namespace }} logs deploy/{{ .Release.Name }}
+
+The pod is ready when at least one link runs. A refused link is logged once
+with its reason and checked again every {{ .Values.timing.linkRecheck }}.

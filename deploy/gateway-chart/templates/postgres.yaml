@@ -1,0 +1,115 @@
+{{- if eq .Values.postgres.mode "internal" }}
+{{- $pg := .Values.postgres.internal -}}
+{{- if and (not $pg.password) (not $pg.existingSecret) }}{{ fail "postgres.mode internal needs postgres.internal.password (a throwaway one: this Postgres is for tests and trials) or postgres.internal.existingSecret (a Secret that you make, with the keys password and dsn)" }}{{ end }}
+{{- $sel := dict "root" . "component" "postgres" -}}
+{{- /*
+A single Postgres in the release, for the end to end test and for a trial.
+Production names an external Postgres (postgres.mode: external).
+*/ -}}
+{{- if not $pg.existingSecret }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .Release.Name }}-postgres
+  labels:
+    {{- include "gw.labels" . | nindent 4 }}
+type: Opaque
+stringData:
+  password: {{ $pg.password | quote }}
+  dsn: {{ printf "postgres://gateway:%s@%s-postgres:5432/statefs_slack?sslmode=disable" $pg.password .Release.Name | quote }}
+---
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-postgres
+  labels:
+    {{- include "gw.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+spec:
+  clusterIP: None
+  selector:
+    {{- include "gw.selector" $sel | nindent 4 }}
+  ports:
+    - name: pg
+      port: 5432
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}-postgres
+  labels:
+    {{- include "gw.labels" . | nindent 4 }}
+    app.kubernetes.io/component: postgres
+spec:
+  serviceName: {{ .Release.Name }}-postgres
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "gw.selector" $sel | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "gw.selector" $sel | nindent 8 }}
+    spec:
+      serviceAccountName: {{ .Release.Name }}
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 70
+        runAsGroup: 70
+        fsGroup: 70
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: postgres
+          image: {{ $pg.image | quote }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: POSTGRES_USER
+              value: gateway
+            - name: POSTGRES_DB
+              value: statefs_slack
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef: { name: {{ include "gw.dsnSecret" . | quote }}, key: password }
+            - name: PGDATA
+              value: /var/lib/postgresql/data/pgdata
+          ports:
+            - name: pg
+              containerPort: 5432
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: { drop: ["ALL"] }
+          readinessProbe:
+            exec:
+              command: ["pg_isready", "-U", "gateway", "-d", "statefs_slack"]
+            periodSeconds: 5
+          livenessProbe:
+            exec:
+              command: ["pg_isready", "-U", "gateway", "-d", "statefs_slack"]
+            periodSeconds: 10
+            initialDelaySeconds: 20
+          {{- with $pg.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/postgresql/data
+            - name: run
+              mountPath: /var/run/postgresql
+      volumes:
+        - name: run
+          emptyDir: {}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: [ReadWriteOnce]
+        {{- with $pg.storageClassName }}
+        storageClassName: {{ . | quote }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ $pg.storage | quote }}
+{{- end }}

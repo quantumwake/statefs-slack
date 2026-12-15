@@ -1,0 +1,8 @@
+/bin/
+/dist/
+coverage.out
+*.test
+.kube/
+__pycache__/
+test/e2e/logs/
+.idea/

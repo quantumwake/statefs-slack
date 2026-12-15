@@ -1,0 +1,19 @@
+The statefs Slack gateway is installed as {{ .Release.Name }}.
+
+  API     {{ .Release.Name }}-api     (port {{ .Values.service.port }}, {{ .Values.api.replicas }} replicas){{ if .Values.ingress.enabled }}, at {{ if .Values.ingress.tlsSecretName }}https{{ else }}http{{ end }}://{{ .Values.ingress.host }}{{ end }}
+  worker  {{ .Release.Name }}-worker  (1 replica, Recreate)
+
+The sealing Secret "{{ .Values.sealing.existingSecret }}" is read by name; this chart never makes it.
+{{- if eq .Values.postgres.mode "internal" }}
+Postgres runs in this release{{ if .Values.postgres.internal.existingSecret }}; its password and DSN are read from the Secret "{{ .Values.postgres.internal.existingSecret }}" (keys password and dsn){{ else }} with a throwaway password: use it for tests and trials only{{ end }}.
+{{- else }}
+The database DSN is read from the Secret "{{ .Values.postgres.external.existingSecret }}", key "{{ .Values.postgres.external.dsnKey }}".
+{{- end }}
+
+{{- if .Values.slackApp.clientId }}
+Add to Slack is on (client id {{ .Values.slackApp.clientId }}): the API reads the Secret "{{ .Values.slackApp.existingSecret }}" (keys {{ .Values.slackApp.clientSecretKey }} and {{ .Values.slackApp.signingSecretKey }}); this chart never makes it.
+  redirect address of the Slack app: {{ .Values.slackApp.publicURL }}/slack/oauth/callback
+  events address of the Slack app:   {{ .Values.slackApp.publicURL }}/slack/events
+{{- else }}
+Add to Slack is off (slackApp.clientId is empty): /v1/slack/install, /slack/oauth/callback and /slack/events answer 404.
+{{- end }}

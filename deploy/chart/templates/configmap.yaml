@@ -1,0 +1,44 @@
+{{- if not .Values.statefs.directory }}{{ fail "statefs.directory is required: the statefs directory's URL, for example https://directory.statefs.io" }}{{ end }}
+{{- if not .Values.links }}{{ fail "links is required: at least one link, each with a conversation (its display name) and a channel (a Slack channel id), for example --set 'links[0].conversation=statefs' --set 'links[0].channel=C0123456789'" }}{{ end }}
+{{- if and .Values.enroll.enabled (not .Values.statefs.username) }}{{ fail "statefs.username is required with enroll.enabled: the bridge's service identity in statefs" }}{{ end }}
+{{- if not (has .Values.statefs.durability (list "async" "sync")) }}{{ fail "statefs.durability must be async or sync" }}{{ end }}
+{{- range $i, $l := .Values.links }}
+{{- if or (not $l.conversation) (not $l.channel) }}{{ fail (printf "links[%d]: conversation and channel are both required" $i) }}{{ end }}
+{{- end }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    {{- include "statefs-slack.labels" . | nindent 4 }}
+data:
+  # The bridge's configuration (SPEC §4.7), rendered from values.yaml. The
+  # Slack tokens are not here: they come from the Secret slack.existingSecret.
+  config.yaml: |
+    statefs:
+      directory: {{ .Values.statefs.directory | quote }}
+      tenant: {{ .Values.statefs.tenant | quote }}
+      identityFile: /var/run/statefs-slack/identity
+      durability: {{ .Values.statefs.durability }}
+    slack:
+      apiURL: {{ .Values.slack.apiURL | quote }}
+    links:
+    {{- range .Values.links }}
+      - conversation: {{ .conversation | quote }}
+        channel: {{ .channel | quote }}
+        {{- with .kinds }}
+        kinds: {{ . | toJson }}
+        {{- end }}
+    {{- end }}
+    out:
+      kinds: {{ .Values.out.kinds | toJson }}
+      maxBytes: {{ .Values.out.maxBytes | int }}
+    in:
+      perUserPerMinute: {{ .Values.in.perUserPerMinute | int }}
+      maxBytes: {{ .Values.in.maxBytes | int }}
+    metrics:
+      listen: ":{{ include "statefs-slack.port" . }}"
+    timing:
+      pollInterval: {{ .Values.timing.pollInterval }}
+      linkRecheck: {{ .Values.timing.linkRecheck }}
+      catchUp: {{ .Values.timing.catchUp }}

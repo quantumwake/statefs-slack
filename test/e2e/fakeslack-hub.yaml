@@ -1,0 +1,52 @@
+# The fake Slack of the gateway's kind e2e: several workspaces behind one
+# address (test/fakeslack Hub). The Web API picks the workspace by the
+# token (xoxb-<slug>-…); each workspace's socket and control API are under
+# /t/<slug>/. __IMAGE__ is the image gateway.sh built and loaded into kind,
+# and __RUN__ is the run's id: it ends the team ids, so that a second run on
+# the same statefs gets journals of its own.
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: slack-e2e
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: fakeslack
+  namespace: slack-e2e
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: fakeslack}
+  template:
+    metadata:
+      labels: {app: fakeslack}
+    spec:
+      containers:
+        - name: fakeslack
+          image: __IMAGE__
+          imagePullPolicy: Never
+          args: ["--listen", ":8080", "--base", "http://fakeslack.slack-e2e.svc.cluster.local:8080", "--teams", "acme,globex,initech,hooli,oauthco", "--team-salt", "__RUN__",
+                 "--oauth-client-id", "1111.2222", "--events-url", "http://slack-gw.statefs.localhost:8503/slack/events"]
+          env:
+            # The secrets of the fake Slack app: made by gateway.sh (the same values go
+            # to the gateway's Secret statefs-slack-app).
+            - name: FAKESLACK_CLIENT_SECRET
+              valueFrom: {secretKeyRef: {name: fakeslack-app, key: client-secret}}
+            - name: FAKESLACK_SIGNING_SECRET
+              valueFrom: {secretKeyRef: {name: fakeslack-app, key: signing-secret}}
+          ports:
+            - containerPort: 8080
+          readinessProbe:
+            httpGet: {path: /healthz, port: 8080}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: fakeslack
+  namespace: slack-e2e
+spec:
+  selector: {app: fakeslack}
+  ports:
+    - port: 8080
+      targetPort: 8080

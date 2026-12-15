@@ -1,0 +1,208 @@
+# The statefs Slack gateway (docs/SPEC-0002-hosted.md): one API that home
+# calls, and one worker that runs a bridge for every connected
+# organization. The organizations' secrets live in the gateway's Postgres,
+# sealed with AES-256-GCM under a key from a Kubernetes Secret.
+#
+# Required: statefs.directory, and the sealing Secret (made by the
+# operator, never by this chart; docs/install.md "Operating the gateway").
+# For production also name an external Postgres (postgres.mode: external)
+# and an ingress host.
+
+statefs:
+  # Required. The statefs directory's URL. The API asks it whether an
+  # acting token is an admin's, and the worker signs in to it as each
+  # organization's slack-gateway.
+  directory: ""
+
+slack:
+  # The Web API base. The end to end test points it at test/fakeslack.
+  apiURL: https://slack.com/api
+
+# Add to Slack (docs/SPEC-0003-add-to-slack.md): the statefs Slack app.
+# Add to Slack is on only when slackApp.clientId is set. Then the API also
+# serves POST /v1/slack/install, GET /slack/oauth/callback and
+# POST /slack/events; with no client id those routes answer 404. The app's
+# client secret and signing secret are in a Secret that you make
+# (docs/add-to-slack-overview.md says how); this chart reads it by
+# name, and only the API pods read it.
+slackApp:
+  # The client id of the statefs Slack app (public). Empty: Add to Slack is off.
+  clientId: ""
+  # The Secret with the client secret and the signing secret.
+  existingSecret: statefs-slack-app
+  clientSecretKey: client-secret
+  signingSecretKey: signing-secret
+  # Where the install callback sends the admin back to (home's origin).
+  homeURL: ""
+  # The public address of the gateway, for example https://slack-gw.statefs.io.
+  # The redirect address of the Slack app is this and /slack/oauth/callback.
+  publicURL: ""
+  # Slack's Allow page, when it is not Slack's own. Only the kind end to end
+  # test sets it (it points at the fake Slack).
+  authorizeURL: ""
+
+# The sealing key. The chart reads this Secret by name and never creates
+# it. Make it with a random 32-byte key, for example:
+#   kubectl create secret generic statefs-slack-sealing \
+#     --from-literal=keyId=k1 \
+#     --from-literal=keys="k1=$(openssl rand -base64 32)"
+# `keys` holds one "<id>=<base64 of 32 bytes>" per line (a key ring: to
+# rotate, add a line, point keyId at it, and drop the old line once nothing
+# is sealed with it). `keyId` names the key that seals.
+sealing:
+  existingSecret: statefs-slack-sealing
+  keysKey: keys
+  keyIdKey: keyId
+
+postgres:
+  # internal: a single-node StatefulSet in this release, for the end to end
+  # test and for trying it out. external: your own Postgres, by a DSN in a
+  # Secret that you make.
+  mode: external
+  external:
+    # The Secret that holds the DSN (postgres://user:pass@host:5432/db?sslmode=require).
+    existingSecret: statefs-slack-database
+    dsnKey: dsn
+  internal:
+    image: postgres:16-alpine
+    # The database password. The chart makes the Secret of the DSN from it,
+    # so use internal mode only where this value is not a real secret.
+    password: ""
+    # Or: the name of a Secret that you make, with the keys password and
+    # dsn. The chart then makes no Secret and reads both keys from it, so
+    # no password is a Helm value. Production uses this.
+    existingSecret: ""
+    storage: 1Gi
+    storageClassName: ""
+    resources:
+      requests: {cpu: 50m, memory: 128Mi}
+      limits: {memory: 512Mi}
+
+api:
+  replicas: 2
+  # The browser origins that may call the API: home's origin, such as
+  # https://statefs.io. Nothing else gets CORS headers.
+  origins: []
+  # The largest request body, in bytes.
+  maxBody: 65536
+  # How long adding a link waits for the worker to say whether it runs.
+  linkWait: 10s
+  # How many proxies in front of the API add themselves to X-Forwarded-For.
+  # The install callback is limited for each client address: the API takes
+  # the address that the outermost trusted proxy added (with 1, the
+  # right-most one, which the ingress adds), and ignores what a client
+  # writes to the left of it. Count a load balancer that adds itself too.
+  # 0: the address of the TCP peer.
+  trustedProxyHops: 1
+  resources:
+    requests: {cpu: 50m, memory: 64Mi}
+    limits: {memory: 256Mi}
+
+worker:
+  # One replica with Recreate: two workers never run at once, because one
+  # bridge for each organization keeps its journal correct.
+  # How often every organization is read again, as the fallback of LISTEN.
+  resync: 30s
+  # How often each link is checked again.
+  linkRecheck: 5m
+  # How often Slack history is read again.
+  catchUp: 5m
+  # How often the directory is asked again for an organization that is
+  # paused, because the admin who connected Slack has not signed in.
+  pausedRetry: 5m
+  durability: async
+  resources:
+    requests: {cpu: 100m, memory: 128Mi}
+    limits: {memory: 512Mi}
+
+image:
+  repository: ghcr.io/quantumwake/statefs-slack
+  # Empty means the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+ingress:
+  enabled: false
+  className: ""
+  # Required with ingress.enabled: the API's host, for example
+  # slack-gw.statefs.io.
+  host: ""
+  annotations: {}
+  # Required with ingress.enabled: the Secret of the certificate. The API
+  # carries Slack tokens and acting tokens, so an ingress without TLS does
+  # not render.
+  tlsSecretName: ""
+  # true lets an ingress render without TLS. Only for a local test cluster
+  # (the kind end to end); never in production.
+  plainHTTP: false
+
+service:
+  port: 8080
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}
+
+metrics:
+  # Annotate the worker's pod for a Prometheus that scrapes by annotation.
+  # The annotation is set only when someone may reach the worker: a peer in
+  # metrics.from, or networkPolicy.enabled false.
+  scrapeAnnotations: true
+  # Who may scrape the worker's /metrics, as NetworkPolicy peers. None by
+  # default: the worker then takes no ingress at all (the kubelet's probes
+  # are not blocked) and its pod does not ask to be scraped. Example, a
+  # Prometheus in the namespace monitoring:
+  #   from:
+  #     - namespaceSelector:
+  #         matchLabels:
+  #           kubernetes.io/metadata.name: monitoring
+  #       podSelector:
+  #         matchLabels:
+  #           app.kubernetes.io/name: prometheus
+  from: []
+
+# --- NetworkPolicy ---------------------------------------------------------------
+# A NetworkPolicy matches addresses, not host names, so Slack and the
+# directory are allowed as "the public internet on 443": 0.0.0.0/0 without
+# the private, carrier-grade NAT, link-local (cloud metadata) and loopback
+# ranges. The API and the worker cannot reach anything inside the cluster or
+# the VPC but DNS and Postgres, even if an input names such a host. Narrow
+# the peers further where you know the addresses, and point
+# egress.statefs.to at the directory's pods or namespace when it runs in the
+# same cluster (as the kind end to end does).
+networkPolicy:
+  enabled: true
+  # Who may reach the API: the ingress controller's pods.
+  ingressFrom:
+    - namespaceSelector:
+        matchLabels:
+          kubernetes.io/metadata.name: ingress-nginx
+  # Egress of the API and the worker, besides DNS and Postgres. "to" is a
+  # list of NetworkPolicy peers.
+  egress:
+    # The statefs directory (HTTPS).
+    statefs:
+      to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]
+      ports: [443]
+    # Slack: https://slack.com and wss://wss-primary.slack.com.
+    slack:
+      to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 100.64.0.0/10, 169.254.0.0/16, 127.0.0.0/8]
+      ports: [443]
+    # An external Postgres (postgres.mode: external): required. The peer of
+    # the DSN's host, for example its address:
+    #   to:
+    #     - ipBlock: {cidr: 10.20.30.40/32}
+    # The chart refuses to render an external Postgres with no peer, rather
+    # than allow 0.0.0.0/0. An in-release Postgres is reached by its pods
+    # only, and this is not used.
+    postgres:
+      to: []
+      ports: [5432]

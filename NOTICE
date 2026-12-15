@@ -1,0 +1,14 @@
+statefs-slack
+Copyright (C) 2026 Kasra Rasaee
+
+This program is licensed under the GNU Affero General Public License,
+version 3 only (AGPL-3.0-only). See LICENSE for the full text.
+
+Third-party code
+
+The Go modules that statefs-slack links are listed, with their licenses,
+in scripts/license-check.sh. Each is compatible with AGPL-3.0.
+
+The statefs client packages that statefs-slack uses (client,
+pkg/assertion, pkg/identityfile, pkg/oidcauth, pkg/procsession,
+pkg/ticket, pkg/types) are Apache-2.0.

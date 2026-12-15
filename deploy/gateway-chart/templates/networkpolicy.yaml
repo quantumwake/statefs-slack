@@ -1,0 +1,106 @@
+{{- /*
+The API takes ingress from the ingress controller only. The worker takes
+ingress on its port from metrics.from only (none by default; the kubelet's
+probes are not blocked). Both may reach DNS, Postgres (the in-release
+service, or the peer named for an external DSN's host), and the statefs
+directory and Slack (by default the public internet on 443, without the
+private, link-local and loopback ranges), and nothing else. An in-release
+Postgres takes the API and the worker only, and sends nothing out.
+*/ -}}
+{{- if .Values.networkPolicy.enabled }}
+{{- $np := .Values.networkPolicy -}}
+{{- if and (ne .Values.postgres.mode "internal") (not $np.egress.postgres.to) }}
+{{- fail "networkPolicy.egress.postgres.to must name the external Postgres (the DSN's host), for example an ipBlock of its address; the chart does not allow 0.0.0.0/0 on the Postgres port" }}
+{{- end }}
+{{- $port := include "gw.port" . -}}
+{{- $api := dict "root" . "component" "api" -}}
+{{- $worker := dict "root" . "component" "worker" -}}
+{{- $pg := dict "root" . "component" "postgres" -}}
+{{- range $c := list "api" "worker" }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ $.Release.Name }}-{{ $c }}
+  labels:
+    {{- include "gw.labels" $ | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "gw.selector" (dict "root" $ "component" $c) | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  {{- if eq $c "api" }}
+  ingress:
+    - from:
+        {{- toYaml $np.ingressFrom | nindent 8 }}
+      ports:
+        - { port: {{ $port }}, protocol: TCP }
+  {{- else if $.Values.metrics.from }}
+  ingress:
+    - from:
+        {{- toYaml $.Values.metrics.from | nindent 8 }}
+      ports:
+        - { port: {{ $port }}, protocol: TCP }
+  {{- else }}
+  ingress: []
+  {{- end }}
+  egress:
+    # DNS.
+    - to:
+        - namespaceSelector: {}
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - { port: 53, protocol: UDP }
+        - { port: 53, protocol: TCP }
+    # Postgres.
+    {{- if eq $.Values.postgres.mode "internal" }}
+    - to:
+        - podSelector:
+            matchLabels:
+              {{- include "gw.selector" (dict "root" $ "component" "postgres") | nindent 14 }}
+      ports:
+        - { port: 5432, protocol: TCP }
+    {{- else }}
+    - to:
+        {{- toYaml $np.egress.postgres.to | nindent 8 }}
+      ports:
+        {{- range $np.egress.postgres.ports }}
+        - { port: {{ . }}, protocol: TCP }
+        {{- end }}
+    {{- end }}
+    {{- range $rule := (list $np.egress.statefs $np.egress.slack) }}
+    - to:
+        {{- toYaml $rule.to | nindent 8 }}
+      ports:
+        {{- range $rule.ports }}
+        - { port: {{ . }}, protocol: TCP }
+        {{- end }}
+    {{- end }}
+---
+{{- end }}
+{{- if eq .Values.postgres.mode "internal" }}
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-postgres
+  labels:
+    {{- include "gw.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "gw.selector" $pg | nindent 6 }}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "gw.selector" $api | nindent 14 }}
+        - podSelector:
+            matchLabels:
+              {{- include "gw.selector" $worker | nindent 14 }}
+      ports:
+        - { port: 5432, protocol: TCP }
+  egress: []
+{{- end }}
+{{- end }}

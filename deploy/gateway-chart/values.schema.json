@@ -1,0 +1,167 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "statefs-slack-gateway values",
+  "type": "object",
+  "required": ["statefs"],
+  "properties": {
+    "statefs": {
+      "type": "object",
+      "required": ["directory"],
+      "properties": {
+        "directory": {
+          "type": "string",
+          "pattern": "^https?://[^/ ]+",
+          "description": "Required. The statefs directory's URL."
+        }
+      },
+      "additionalProperties": false
+    },
+    "slack": {
+      "type": "object",
+      "properties": {"apiURL": {"type": "string", "pattern": "^https?://[^/ ]+"}},
+      "additionalProperties": false
+    },
+    "slackApp": {
+      "type": "object",
+      "properties": {
+        "clientId": {"type": "string", "pattern": "^[0-9.]*$"},
+        "existingSecret": {"type": "string", "minLength": 1},
+        "clientSecretKey": {"type": "string", "minLength": 1},
+        "signingSecretKey": {"type": "string", "minLength": 1},
+        "homeURL": {"type": "string", "pattern": "^(https?://[^/ ]+.*)?$"},
+        "publicURL": {"type": "string", "pattern": "^(https?://[^/ ]+)?$"},
+        "authorizeURL": {"type": "string", "pattern": "^(https?://[^ ]+)?$"}
+      },
+      "additionalProperties": false
+    },
+    "sealing": {
+      "type": "object",
+      "properties": {
+        "existingSecret": {"type": "string", "minLength": 1},
+        "keysKey": {"type": "string", "minLength": 1},
+        "keyIdKey": {"type": "string", "minLength": 1}
+      },
+      "additionalProperties": false
+    },
+    "postgres": {
+      "type": "object",
+      "properties": {
+        "mode": {"enum": ["internal", "external"]},
+        "external": {
+          "type": "object",
+          "properties": {
+            "existingSecret": {"type": "string", "minLength": 1},
+            "dsnKey": {"type": "string", "minLength": 1}
+          },
+          "additionalProperties": false
+        },
+        "internal": {
+          "type": "object",
+          "properties": {
+            "image": {"type": "string", "minLength": 1},
+            "password": {"type": "string"},
+            "existingSecret": {"type": "string"},
+            "storage": {"type": "string", "pattern": "^[0-9]+(Mi|Gi|Ti)$"},
+            "storageClassName": {"type": "string"},
+            "resources": {"type": "object"}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "api": {
+      "type": "object",
+      "properties": {
+        "replicas": {"type": "integer", "minimum": 1},
+        "origins": {"type": "array", "items": {"type": "string", "pattern": "^https?://[^/ ]+$"}},
+        "maxBody": {"type": "integer", "minimum": 1024, "maximum": 1048576},
+        "linkWait": {"type": "string", "pattern": "^[0-9]+(ms|s|m)$"},
+        "trustedProxyHops": {"type": "integer", "minimum": 0, "maximum": 10},
+        "resources": {"type": "object"}
+      },
+      "additionalProperties": false
+    },
+    "worker": {
+      "type": "object",
+      "properties": {
+        "resync": {"type": "string", "pattern": "^[0-9]+(ms|s|m)$"},
+        "linkRecheck": {"type": "string", "pattern": "^[0-9]+(ms|s|m)$"},
+        "catchUp": {"type": "string", "pattern": "^[0-9]+(ms|s|m)$"},
+        "pausedRetry": {"type": "string", "pattern": "^[0-9]+(ms|s|m)$"},
+        "durability": {"enum": ["async", "sync"]},
+        "resources": {"type": "object"}
+      },
+      "additionalProperties": false
+    },
+    "image": {
+      "type": "object",
+      "properties": {
+        "repository": {"type": "string", "minLength": 1},
+        "tag": {"type": "string"},
+        "pullPolicy": {"enum": ["Always", "IfNotPresent", "Never"]}
+      },
+      "additionalProperties": false
+    },
+    "imagePullSecrets": {"type": "array"},
+    "ingress": {
+      "type": "object",
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "className": {"type": "string"},
+        "host": {"type": "string"},
+        "annotations": {"type": "object"},
+        "tlsSecretName": {"type": "string"},
+        "plainHTTP": {"type": "boolean"}
+      },
+      "if": {"properties": {"enabled": {"const": true}}, "required": ["enabled"]},
+      "then": {"properties": {"host": {"minLength": 1}}, "required": ["host"]},
+      "additionalProperties": false
+    },
+    "service": {
+      "type": "object",
+      "properties": {"port": {"type": "integer", "minimum": 1, "maximum": 65535}},
+      "additionalProperties": false
+    },
+    "nodeSelector": {"type": "object"},
+    "tolerations": {"type": "array"},
+    "affinity": {"type": "object"},
+    "podAnnotations": {"type": "object"},
+    "metrics": {"type": "object", "properties": {"scrapeAnnotations": {"type": "boolean"}, "from": {"type": "array"}}, "additionalProperties": false},
+    "networkPolicy": {
+      "type": "object",
+      "properties": {
+        "enabled": {"type": "boolean"},
+        "ingressFrom": {"type": "array"},
+        "egress": {
+          "type": "object",
+          "properties": {
+            "statefs": {"$ref": "#/definitions/rule"},
+            "slack": {"$ref": "#/definitions/rule"},
+            "postgres": {"$ref": "#/definitions/postgresRule"}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "definitions": {
+    "postgresRule": {
+      "type": "object",
+      "required": ["to", "ports"],
+      "properties": {
+        "to": {"type": "array"},
+        "ports": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 1, "maximum": 65535}}
+      }
+    },
+    "rule": {
+      "type": "object",
+      "required": ["to", "ports"],
+      "properties": {
+        "to": {"type": "array", "minItems": 1},
+        "ports": {"type": "array", "minItems": 1, "items": {"type": "integer", "minimum": 1, "maximum": 65535}}
+      }
+    }
+  }
+}

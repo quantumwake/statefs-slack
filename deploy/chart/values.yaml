@@ -1,0 +1,153 @@
+# statefs-slack: mirrors each linked public conversation (a statefs
+# namespace of parley posts) into one public channel of a Slack workspace,
+# and the messages of that channel back (docs/SPEC.md). One replica; the
+# bridge opens every connection itself and has no public endpoint.
+#
+# Required: statefs.directory and at least one link. Two Secrets are named
+# here and made by the operator, never by this chart with a real value
+# (docs/install.md):
+#   slack.existingSecret   SLACK_BOT_TOKEN (xoxb-) and SLACK_APP_TOKEN (xapp-)
+#   identity.secretName    the statefs identity file, under the key "identity"
+
+# --- the bridge's configuration (SPEC §4.7) -----------------------------------
+# These values become /etc/statefs-slack/config.yaml in a ConfigMap.
+statefs:
+  # Required. The statefs directory's URL, for example
+  # https://directory.statefs.io.
+  directory: ""
+  # The bridge's service identity in statefs, for example slack-gateway: the
+  # identity the enrollment URL is minted for. Required with enroll.enabled;
+  # the enroll Job passes it as --username.
+  username: ""
+  # The statefs tenant to act in. Leave it empty when the identity is in one
+  # tenant only.
+  tenant: ""
+  # async: a member accepts an append before it is on disk.
+  # sync: each append waits for an fsync and a replica's ack.
+  durability: async
+
+slack:
+  # The Web API base. The end to end test points it at test/fakeslack.
+  apiURL: https://slack.com/api
+  # The Secret that holds the two Slack tokens. The operator makes it
+  # (kubectl create secret generic ... --from-literal ...); see
+  # docs/install.md. The chart reads it by name and never creates it.
+  existingSecret: statefs-slack-tokens
+  botTokenKey: SLACK_BOT_TOKEN
+  appTokenKey: SLACK_APP_TOKEN
+
+# Required. One link per public conversation: the conversation's display
+# name in the tenant, and the Slack channel's id. Each side is in at most
+# one link. A link may set its own kinds to opt in to work kinds (request,
+# claim, close, objective, assessment), which stay out of Slack by default.
+# Example:
+#   links:
+#     - conversation: statefs
+#       channel: C0123456789
+#     - conversation: ops
+#       channel: C0987654321
+#       kinds: [post.report, post.status, post.claim]
+links: []
+
+out:
+  # The post kinds that go out: the talk kinds by default. "all" sends the
+  # work kinds too. A link's own kinds replace this list.
+  kinds: [post.question, post.answer, post.comment, post.report, post.artifact, post.status]
+  # A body is cut at this many bytes, with a note (a markdown block holds
+  # 12,000 characters).
+  maxBytes: 11000
+
+in:
+  # The most messages one Slack user may send into one link in a minute.
+  perUserPerMinute: 20
+  maxBytes: 16384
+
+# The intervals SPEC §4 fixes. Change them only to test.
+timing:
+  pollInterval: 2s
+  linkRecheck: 5m
+  catchUp: 5m
+
+# --- identity (SPEC §5) ---------------------------------------------------------
+identity:
+  # The Secret that holds the bridge's statefs identity file (its private
+  # key), under the key "identity". The enroll Job or `statefs-slack enroll`
+  # creates it. Helm does not own it, so `helm uninstall` keeps it. To
+  # rotate the key, enroll into a new Secret and set this name.
+  secretName: statefs-slack-identity
+
+enroll:
+  # Run the enroll Job before each install and upgrade. It does nothing when
+  # the identity Secret already holds an identity. Set false to enroll by
+  # hand (statefs-slack enroll --out).
+  enabled: true
+  # The Secret that holds the single-use enrollment URL, under the key "url".
+  # You create it before you install. The Job reads it only when the
+  # identity Secret holds no identity yet.
+  urlSecretName: statefs-slack-enroll
+  # The Job's time limit. An enrollment URL expires 15 minutes after it is
+  # minted.
+  activeDeadlineSeconds: 300
+
+# --- the Deployment (SPEC §4.8) ---------------------------------------------------
+# One replica with the Recreate strategy: two bridges never run at once.
+# There is no leader election in v1.
+image:
+  repository: ghcr.io/quantumwake/statefs-slack
+  # Empty means the chart's appVersion.
+  tag: ""
+  pullPolicy: IfNotPresent
+imagePullSecrets: []
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 64Mi
+  limits:
+    memory: 256Mi
+
+nodeSelector: {}
+tolerations: []
+affinity: {}
+podAnnotations: {}
+
+# --- metrics ----------------------------------------------------------------------
+# /metrics, /healthz and /readyz on port 8080.
+service:
+  # A ClusterIP Service for /metrics.
+  enabled: true
+  port: 8080
+serviceMonitor:
+  # A Prometheus Operator ServiceMonitor. Needs its CRD.
+  enabled: false
+  interval: 30s
+  labels: {}
+metrics:
+  scrapeAnnotations: true
+
+# --- NetworkPolicy (SPEC §8) --------------------------------------------------------
+networkPolicy:
+  enabled: true
+  # Off by default: no ingress at all (the kubelet's probes are not blocked).
+  # On: the peers in "from" may reach port 8080, for /metrics.
+  scrape:
+    enabled: false
+    from:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: monitoring
+  # The bridge may reach DNS (always), and these peers and ports only.
+  # "to" is a list of NetworkPolicy peers (ipBlock, namespaceSelector,
+  # podSelector).
+  egress:
+    # The statefs directory and members. Default: any address on 443. Narrow
+    # it to your statefs hosts.
+    statefs:
+      to:
+        - ipBlock: {cidr: 0.0.0.0/0}
+      ports: [443]
+    # Slack: https://slack.com and wss://wss-primary.slack.com, on 443.
+    slack:
+      to:
+        - ipBlock: {cidr: 0.0.0.0/0}
+      ports: [443]

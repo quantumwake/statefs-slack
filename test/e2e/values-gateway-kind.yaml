@@ -1,0 +1,48 @@
+# The gateway chart's values for the kind e2e (test/e2e/gateway.sh).
+# statefs runs in the same kind cluster behind ingress-nginx (port 80
+# inside the cluster); gateway.sh points *.statefs.localhost at it. Slack
+# is the fake in the namespace slack-e2e.
+slack:
+  apiURL: http://fakeslack.slack-e2e.svc.cluster.local:8080/api
+# Add to Slack (SPEC-0003): the fake Slack app. The client id is the fake's.
+# The Allow page is the fake's, as the admin's browser (curl on this machine,
+# through the port-forward of the fake Slack) reaches it. The callback and
+# the events go through the ingress, as in production.
+slackApp:
+  clientId: "1111.2222"
+  homeURL: http://home.statefs.localhost:8503/
+  publicURL: http://slack-gw.statefs.localhost:8503
+  authorizeURL: http://localhost:18510/t/oauthco/oauth/v2/authorize
+postgres:
+  mode: internal
+  internal:
+    image: postgres:16-alpine
+    password: e2e-throwaway
+ingress:
+  enabled: true
+  className: nginx
+  host: slack-gw.statefs.localhost
+  # kind serves plain HTTP on localhost; a real ingress needs tlsSecretName.
+  plainHTTP: true
+api:
+  origins: ["http://home.statefs.localhost:8503"]
+  linkWait: 20s
+worker:
+  # Short intervals, so the revoke step does not wait 5 minutes.
+  resync: 5s
+  linkRecheck: 15s
+  pausedRetry: 10s
+networkPolicy:
+  egress:
+    statefs:
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ingress-nginx
+      ports: [80]
+    slack:
+      to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: slack-e2e
+      ports: [8080]
