@@ -2,8 +2,8 @@ apiVersion: v2
 name: statefs-slack
 description: Mirror public statefs conversations into public Slack channels, and Slack messages back
 type: application
-version: 0.5.0
-appVersion: "0.5.0"
+version: 0.6.0
+appVersion: "0.6.0"
 home: https://github.com/quantumwake/statefs-slack
 annotations:
   artifacthub.io/license: AGPL-3.0-only
