@@ -1350,7 +1350,7 @@ talk_kinds() {
   expect 200 "give the seat of the gateway its kinds"
   new_worker
   out=$(click "$E_USER" Approve); [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "a click was answered $(jq -c . <<<"$out")"
-  has_ruled_answer() { [ "$(ruled | jq -r '[.[] | [.kind, ._by, (c|.slack.decision)] | join(",")] | join(";")')" = "post.decision,$seat,approved" ]; }
+  has_ruled_answer() { [ "$(rows_q "$E" "$E_GEN" '[.[] | select((.reply_to // "") == "'"$(eid 58)"'") | [.kind, ._by, (c|.slack.decision)] | join(",")] | join(";")')" = "post.decision,$seat,approved" ]; }
   wait_until 90 "the decision after the grant" has_ruled_answer
   slack_says "$E_USER" "@one-$RUN do it with the grant $RUN" ""
   instructed() { rows_ok "$E" "$E_GEN" '[.[] | select((c|.text // "") | contains("do it with the grant '"$RUN"'")) | select(.kind == "post.instruct" and .to == "'"$s1"'" and (c|.slack.right) == "instruct")] | length == 1'; }
