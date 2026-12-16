@@ -2,8 +2,8 @@ apiVersion: v2
 name: statefs-slack-gateway
 description: The statefs Slack gateway, one service for many organizations (docs/SPEC-0002-hosted.md)
 type: application
-version: 0.5.0
-appVersion: "0.5.0"
+version: 0.6.0
+appVersion: "0.6.0"
 home: https://github.com/quantumwake/statefs-slack
 annotations:
   artifacthub.io/license: AGPL-3.0-only
