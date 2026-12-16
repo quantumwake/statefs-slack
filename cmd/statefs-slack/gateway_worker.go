@@ -33,6 +33,7 @@ func gatewayWorker(ctx context.Context, args []string, stderr io.Writer) error {
 	resync := fs.Duration("resync", 30*time.Second, "how often every organization is read again, and the poll that backs up LISTEN")
 	recheck := fs.Duration("link-recheck", 5*time.Minute, "how often each link is checked again")
 	catchUp := fs.Duration("catch-up", 5*time.Minute, "how often Slack history is read again")
+	homeURL := fs.String("home-url", envOr(envHomeURL, ""), "where /statefs connect sends a person, for example https://home.statefs.io; with it, /statefs works in a workspace that has its own Slack app ($"+envHomeURL+")")
 	pausedRetry := fs.Duration("paused-retry", 5*time.Minute, "how often the directory is asked again for an organization that is paused because the admin who connected Slack has not signed in")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -43,6 +44,9 @@ func gatewayWorker(ctx context.Context, args []string, stderr io.Writer) error {
 	base.Links = []config.Link{{Conversation: "placeholder", Channel: "C0PLACEHOLDER"}} // a worker has no links of its own; each organization brings its own
 	if err := base.Validate(); err != nil {
 		return fmt.Errorf("gateway worker: %w", err)
+	}
+	if err := checkHomeURL(*homeURL); err != nil {
+		return err
 	}
 	sealer, err := gatewaySealer()
 	if err != nil {
@@ -55,7 +59,13 @@ func gatewayWorker(ctx context.Context, args []string, stderr io.Writer) error {
 	defer store.Close()
 
 	log := slog.New(slog.NewJSONHandler(stderr, nil))
-	sup := app.NewSupervisor(app.SupervisorConfig{Resync: *resync, PausedRetry: *pausedRetry}, store, sealer, orgFactory{base: base, log: log, inbox: store, people: store, admins: statefsadapter.NewAdmins(*directory, nil)}, core.SystemClock{}, log)
+	factory := orgFactory{base: base, log: log, inbox: store, people: store, admins: statefsadapter.NewAdmins(*directory, nil)}
+	if *homeURL != "" {
+		check := slackadapter.NewChecker(slackadapter.CheckerConfig{APIURL: *slackAPI})
+		factory.desk = core.NewPeopleDesk(store, store, sealer, check, factory.admins, slackadapter.NewReplier(*slackAPI), connectPage(*homeURL), core.SystemClock{}).
+			WithAsk(check, store).WithOwnApps()
+	}
+	sup := app.NewSupervisor(app.SupervisorConfig{Resync: *resync, PausedRetry: *pausedRetry}, store, sealer, factory, core.SystemClock{}, log)
 
 	ln, err := net.Listen("tcp", *listen)
 	if err != nil {
@@ -95,7 +105,9 @@ func gatewayWorker(ctx context.Context, args []string, stderr io.Writer) error {
 //
 // An organization that Add to Slack installed (Org.HTTPEvents) has no
 // Socket Mode connection: its bridge reads the organization's rows of the
-// inbox. An organization with its own Slack app keeps Socket Mode.
+// inbox. An organization with its own Slack app keeps Socket Mode. Its
+// commands, forms and clicks come on the same connection, and the questions
+// and the clicks then wait in the inbox as the others do.
 type orgFactory struct {
 	base  config.Config
 	log   *slog.Logger
@@ -106,6 +118,9 @@ type orgFactory struct {
 	// turns it off: no message is addressed.
 	people core.People
 	admins *statefsadapter.Admins
+	// desk does /statefs, its form and the buttons of the organizations
+	// that have their own Slack app. nil: they have none of these.
+	desk *core.PeopleDesk
 }
 
 // peopleSweep is how often the worker ends the connections of people who
@@ -137,12 +152,34 @@ func (f orgFactory) addresser(spec app.OrgSpec, sc *client.Client, self string, 
 
 // listener answers the driving adapter of an organization's Slack events.
 func (f orgFactory) listener(sl *slackadapter.Client, sink *core.Inbound, spec app.OrgSpec, log *slog.Logger) app.Listener {
+	// Only a revocation that came through the inbox of an installed
+	// organization counts: the socket tells an own app's.
+	inbox := slackadapter.NewInboxListener(sl, f.inbox, sink, slackadapter.InboxConfig{
+		Tenant: spec.Org.Tenant, Team: spec.Org.TeamID, Log: log, StopOnRevoked: spec.Org.HTTPEvents(), Since: spec.Org.UpdatedAt, Ask: sink.Ask, Decide: sink.Decide,
+	})
 	if spec.Org.HTTPEvents() {
-		return slackadapter.NewInboxListener(sl, f.inbox, sink, slackadapter.InboxConfig{
-			Tenant: spec.Org.Tenant, Team: spec.Org.TeamID, Log: log, StopOnRevoked: true, Since: spec.Org.UpdatedAt, Ask: sink.Ask, Decide: sink.Decide,
-		})
+		return inbox
 	}
-	return slackadapter.NewListener(sl, sink, slackadapter.ListenerConfig{AppToken: spec.AppToken, Log: log, StopOnRevoked: true})
+	socket := slackadapter.ListenerConfig{AppToken: spec.AppToken, Log: log, StopOnRevoked: true}
+	if f.desk == nil {
+		return slackadapter.NewListener(sl, sink, socket)
+	}
+	socket.Desk = f.desk
+	return app.Join(slackadapter.NewListener(sl, sink, socket), inbox)
+}
+
+// buttons tells if a question may show Approve and Refuse. An own Slack app
+// must have the command first: an app from before it takes no click.
+func (f orgFactory) buttons(sl *slackadapter.Client, org core.Org) func() bool {
+	switch {
+	case f.people == nil:
+		return nil
+	case org.HTTPEvents():
+		return func() bool { return true }
+	case f.desk == nil:
+		return nil
+	}
+	return sl.Commands
 }
 
 // Build implements app.Factory.
@@ -189,7 +226,7 @@ func (f orgFactory) Build(ctx context.Context, spec app.OrgSpec) (app.Instance, 
 	}
 	out := core.NewOutbound(core.OutboundConfig{
 		Identity: identity, Kinds: cfg.Out.Kinds, MaxBytes: cfg.Out.MaxBytes, State: state, Observe: metrics.Observe,
-		Buttons: f.people != nil && spec.Org.HTTPEvents(),
+		Buttons: f.buttons(sl, spec.Org),
 	}, conv, sl, journal, clock)
 	address := f.addresser(spec, sc, identity, conv, clock)
 	in := core.NewInbound(core.InboundConfig{

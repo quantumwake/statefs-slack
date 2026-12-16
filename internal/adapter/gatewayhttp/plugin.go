@@ -254,6 +254,8 @@ func Description() Plugin {
 					"Create: pick your workspace and click Create.",
 					"Settings, Socket Mode: turn it on, and generate the app-level token (scope connections:write).",
 					"Features, Event Subscriptions: turn it on, and add message.channels, app_uninstalled and tokens_revoked to the bot events.",
+					"Features, Slash Commands: create the command /statefs. Leave the request URL empty. Then people can connect their account and ask agents.",
+					"Features, Interactivity & Shortcuts: turn it on, for the form of /statefs ask and the Approve and Refuse buttons.",
 					"Settings, Install App: Install to Workspace.",
 				},
 			},

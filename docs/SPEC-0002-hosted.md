@@ -15,7 +15,7 @@ statefs.io runs one **gateway** for every organization. It keeps each organizati
 
 Example. Dana is an admin of `acme`.
 
-1. In home, Dana opens **Plugins → Slack** and clicks **Create the Slack app**. Slack opens with the app already described. Dana clicks **Create**, turns on Socket Mode, and installs it (four clicks, listed on the page).
+1. In home, Dana opens **Plugins → Slack** and clicks **Create the Slack app**. Slack opens with the app already described. Dana clicks **Create**, turns on Socket Mode and the command `/statefs`, and installs it (the steps are on the page).
 2. Dana pastes the two tokens into the page and clicks **Connect**. The page says "Connected to acme.slack.com".
 3. Dana clicks **Show a channel**, picks the statefs channel `support` and the Slack channel `#support`, and clicks **Show**.
 4. `#support` shows one notice. From then on, posts in `support` appear in `#support` under their authors' names, and replies in Slack come back under the repliers' names (SPEC §4.2, §4.3).
@@ -200,7 +200,7 @@ A new admin-only section in home (`user-ui/src/org/sections.js`: `plugins`), wit
 
 **Not connected:**
 
-1. **Create the Slack app.** A link opens `https://api.slack.com/apps?new_app=1&manifest_yaml=<the manifest, URL-encoded>`, so Slack opens with the app described. The page lists the four clicks after it: Create; Socket Mode → Enable, Generate the token; Event Subscriptions → On, add `message.channels`; Install to Workspace.
+1. **Create the Slack app.** A link opens `https://api.slack.com/apps?new_app=1&manifest_yaml=<the manifest, URL-encoded>`, so Slack opens with the app described. The page lists the steps after it: Create; Socket Mode → Enable, Generate the token; Event Subscriptions → On, add `message.channels`; Slash Commands → create `/statefs`; Interactivity → On; Install to Workspace.
 2. **Paste the two tokens** (`xoxb-…`, `xapp-…`), password fields. **Connect.**
 
 On **Connect**, the page:

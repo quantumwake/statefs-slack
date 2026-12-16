@@ -45,7 +45,8 @@ type Client struct {
 	mu      sync.Mutex
 	team    string
 	bot     string
-	baseURL string // the workspace's URL, from auth.test
+	baseURL string          // the workspace's URL, from auth.test
+	scopes  map[string]bool // what the last answer said that the bot token may do
 }
 
 // NewClient builds a Client.
@@ -113,6 +114,7 @@ func (c *Client) call(ctx context.Context, method string, form url.Values, body 
 		return fmt.Errorf("slack %s: %w", method, scrub(err, c.cfg.BotToken))
 	}
 	defer resp.Body.Close()
+	c.keepScopes(resp.Header.Get("X-OAuth-Scopes"))
 
 	if resp.StatusCode == http.StatusTooManyRequests {
 		secs, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
@@ -139,6 +141,30 @@ func (c *Client) call(ctx context.Context, method string, form url.Values, body 
 		}
 	}
 	return nil
+}
+
+// keepScopes keeps the scopes that Slack names on an answer. A token gets a
+// new scope when an admin installs the app again, and stays the same token.
+func (c *Client) keepScopes(list string) {
+	if list == "" {
+		return
+	}
+	scopes := map[string]bool{}
+	for s := range strings.SplitSeq(list, ",") {
+		scopes[strings.TrimSpace(s)] = true
+	}
+	c.mu.Lock()
+	c.scopes = scopes
+	c.mu.Unlock()
+}
+
+// Commands tells if the Slack app has a slash command: its bot token has the
+// scope commands. An app made before /statefs existed has none, and nothing
+// in it takes a click on a button. False until Slack has answered a call.
+func (c *Client) Commands() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.scopes["commands"]
 }
 
 // codeError maps Slack's error code to a core error.

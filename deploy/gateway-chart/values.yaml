@@ -32,7 +32,10 @@ slackApp:
   existingSecret: statefs-slack-app
   clientSecretKey: client-secret
   signingSecretKey: signing-secret
-  # Where the install callback sends the admin back to (home's origin).
+  # Home's origin: where the install callback sends the admin back to, and
+  # where /statefs connect sends a person. Set it without a client id too:
+  # it turns on /statefs, questions to agents and the approval buttons for
+  # an organization that has its own Slack app (Socket Mode).
   homeURL: ""
   # The public address of the gateway, for example https://slack-gw.statefs.io.
   # The redirect address of the Slack app is this and /slack/oauth/callback.

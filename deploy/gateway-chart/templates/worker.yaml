@@ -53,6 +53,9 @@ spec:
             - --link-recheck={{ .Values.worker.linkRecheck }}
             - --catch-up={{ .Values.worker.catchUp }}
             - --paused-retry={{ .Values.worker.pausedRetry }}
+            {{- with .Values.slackApp.homeURL }}
+            - --home-url={{ . }}
+            {{- end }}
           env:
             {{- include "gw.env" . | nindent 12 }}
           ports:

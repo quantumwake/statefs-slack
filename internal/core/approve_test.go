@@ -28,7 +28,7 @@ func newApproveRig(t *testing.T) approveRig {
 func (r approveRig) restart(t *testing.T) {
 	t.Helper()
 	r.talkRig.restart(t)
-	r.out = r.outbound(core.OutboundConfig{Buttons: true})
+	r.out = r.outbound(core.OutboundConfig{Buttons: func() bool { return true }})
 }
 
 // reload is a restart of the process: the state comes from the journal.
@@ -368,18 +368,6 @@ func TestClickStoresTheDecision(t *testing.T) {
 	}
 	if inbox.Len() != before+1 {
 		t.Fatalf("%d rows", inbox.Len()-before)
-	}
-	// the worker of a workspace with its own app reads no inbox
-	org, err := w.orgs.Get(bg, "ten")
-	if err != nil {
-		t.Fatal(err)
-	}
-	org.SealedAppToken = []byte("xapp")
-	if err := w.orgs.Put(bg, org); err != nil {
-		t.Fatal(err)
-	}
-	if handled, err := w.desk.Click(bg, []byte(strings.Replace(ok, `"c1"`, `"c2"`, 1))); !handled || !errors.Is(err, core.ErrBadInput) || inbox.Len() != before+1 {
-		t.Fatalf("with its own app = %v, %v", handled, err)
 	}
 	if _, ok := core.ParseDecision([]byte(`{"type":"event_callback"}`)); ok {
 		t.Fatal("an event is a decision")

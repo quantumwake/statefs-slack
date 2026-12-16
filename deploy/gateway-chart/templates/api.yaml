@@ -50,9 +50,11 @@ spec:
             - --max-body={{ .Values.api.maxBody }}
             - --link-wait={{ .Values.api.linkWait }}
             - --trusted-proxy-hops={{ .Values.api.trustedProxyHops }}
+            {{- with .Values.slackApp.homeURL }}
+            - --home-url={{ . }}
+            {{- end }}
             {{- if .Values.slackApp.clientId }}
             - --slack-client-id={{ .Values.slackApp.clientId }}
-            - --home-url={{ .Values.slackApp.homeURL }}
             - --public-url={{ .Values.slackApp.publicURL }}
             {{- with .Values.slackApp.authorizeURL }}
             - --slack-authorize-url={{ . }}

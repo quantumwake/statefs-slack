@@ -55,11 +55,22 @@ func (f *slackAppFlags) register(fs *flag.FlagSet) {
 // on tells if Add to Slack is on.
 func (f slackAppFlags) on() bool { return f.ClientID != "" }
 
+// checkHomeURL checks home's address ("" is none).
+func checkHomeURL(home string) error {
+	if home == "" {
+		return nil
+	}
+	if _, err := parseOrigin(home, false); err != nil {
+		return fmt.Errorf("--home-url: %w", err)
+	}
+	return nil
+}
+
 // validate checks the flags. Without a client id Add to Slack is off, and
-// there is nothing to check. An error never holds a secret.
+// only home's address can be set. An error never holds a secret.
 func (f slackAppFlags) validate() error {
 	if !f.on() {
-		return nil
+		return checkHomeURL(f.HomeURL)
 	}
 	var missing []string
 	for _, c := range []struct{ flag, value string }{
@@ -74,11 +85,9 @@ func (f slackAppFlags) validate() error {
 	if len(missing) > 0 {
 		return fmt.Errorf("--slack-client-id is set, so Add to Slack needs %s", strings.Join(missing, ", "))
 	}
-	home, err := parseOrigin(f.HomeURL, false)
-	if err != nil {
-		return fmt.Errorf("--home-url: %w", err)
+	if err := checkHomeURL(f.HomeURL); err != nil {
+		return err
 	}
-	_ = home
 	if _, err := parseOrigin(f.PublicURL, true); err != nil {
 		return fmt.Errorf("--public-url: %w", err)
 	}
@@ -114,7 +123,8 @@ func (f slackAppFlags) oauth(slackAPI string) *slackadapter.OAuth {
 	})
 }
 
-// slackApp is what gatewayHandler needs to turn on Add to Slack.
+// slackApp is what gatewayHandler needs to turn on Add to Slack (oauth and
+// installs; nil oauth leaves it off) and "talk to agents" (the rest).
 type slackApp struct {
 	oauth    core.SlackOAuth
 	installs core.Installs

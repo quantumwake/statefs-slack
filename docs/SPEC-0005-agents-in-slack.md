@@ -236,7 +236,7 @@ Work posts do not go out to Slack by default today (Q1). A link with requests tu
 | home | the connect page, the settings of each link (§3.1) with the search for Slack users, the list of connected people |
 | parley | nothing for steps 1 to 4: an agent already wakes for a post to its session id. Step 5 is an answer with `content.slack.decision` |
 
-An organization that uses its own Slack app (Socket Mode) has no `/statefs`: no connect, no ask and no buttons. The gateway checks each command, click and form with the signing secret of the statefs app, so one that another app signed is refused. The mirror works there as before.
+An organization that uses its own Slack app (Socket Mode) has `/statefs`, the form and the buttons too. Slack sends them on the app's socket, and the worker answers in the ack (see "Own Slack app" in §12). The HTTPS routes take only what the statefs Slack app signed, and each side refuses a question or a click for a workspace that the other side's app connects.
 
 ## 10. Build order
 
@@ -271,3 +271,12 @@ Step 2 already solves the first need: a reply in Slack wakes the correct agent.
 - **A question that looks like a secret** is refused: the bot would show it to the whole channel.
 - **Interactivity.** The form needs the address `/slack/interactions` in the Slack app, and no new scope. So the operator pastes the manifest again, and no workspace has to approve the app again.
 - **The API** for home is in [api-talk-to-agents.md](api-talk-to-agents.md).
+
+### Own Slack app: `/statefs` over Socket Mode
+
+- **Problem.** Slack sends the commands, forms and clicks of an app with Socket Mode on its socket only. The worker held that socket and acked these envelopes with no answer, so nobody in such a workspace could connect an account, and nobody could have a permission.
+- **Decision.** The worker has a `PeopleDesk` of its own (`WithOwnApps`), with the same rules as the one behind HTTPS. `slack.Listener` gives it the `slash_commands` and `interactive` envelopes, and the ack holds the answer. A sent question and a click go to the inbox, as for Add to Slack, so a restart of the worker does not lose them. The bridge of such an organization therefore has two listeners, the socket and the inbox (`app.Join`).
+- **Time.** Slack waits 3 seconds. The work for one envelope ends after 2.5 seconds, and at most 8 run at one time for one workspace. One more gets "Try again in a minute"; there is no queue. A click that could not be stored gets no ack, so Slack shows the failure at the button.
+- **What turns it on.** The worker needs home's address (`--home-url`, chart value `slackApp.homeURL`) for the link of `/statefs connect`. Without it `/statefs` answers that it is not set up. The address also turns on the people and the permissions in the API when there is no statefs Slack app.
+- **The app must have the command.** The admin adds `/statefs`, turns on Interactivity, and installs the app again. Approve and Refuse show only when Slack says that the bot token has the scope `commands`. Thus an app from before this change keeps the plain text of a question, and not a button that does nothing. The bridge reads the scope from each answer of Slack, so no restart is necessary.
+- **The plain bridge** (`statefs-slack run`) has no list of people. `/statefs` there answers that it is not set up.
