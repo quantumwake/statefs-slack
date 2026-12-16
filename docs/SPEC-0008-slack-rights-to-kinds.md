@@ -150,7 +150,8 @@ classDiagram
 | `content.slack.position` | the position of the question in the channel. A yes for one row is never a yes for a different row. |
 | `content.slack.question_kind` | the kind of the question, for example `post.ask_merge`. It replaces `needs`. |
 | `to` | the session that asked |
-| `content.slack.decision` | `approved`, `refused`, or the name of the choice |
+| `content.slack.decision` | `approved`, `refused`, or `chosen` |
+| `content.slack.choice` | the id of the choice, only with `chosen`. It is a separate field because an agent writes the choices, and a choice can have the id `approved`. |
 | `content.slack.member`, `content.slack.user` | the person who clicked |
 
 parley accepts the decision only when all of these agree with the question that the session asked.
@@ -164,6 +165,8 @@ parley accepts the decision only when all of these agree with the question that 
 | `post.comment` without `content.slack.member` | no mark: the person is not connected, or has no right |
 
 The gateway writes `content.slack.member` only when the person had the right at the time of the message.
+
+**While both forms are in use:** when a `post.comment` has `content.slack.right`, the rules of SPEC-0007 apply to it. The table above applies only to a row without `content.slack.right`.
 
 **Settings**
 
@@ -284,6 +287,8 @@ The gateway and parley are not updated at the same moment. A parley from before 
 - Dana has Merge, but the gateway seat has no `post.decision`: no row, no new try, and a private note.
 - An agent writes `post.decision` or `post.instruct` with its own ticket: refused by statefs on a channel with rules, and ignored by parley on a channel without rules.
 - An unknown `post.ask_…` kind: no buttons.
+- A choice with the id `approved`: the decision is `chosen`, and parley does not read it as an approval.
+- A `post.comment` with `content.slack.right` from an old gateway: the rules of SPEC-0007 apply.
 - A decision with the right id and a different position, kind or session: parley refuses it.
 - A new parley with an old gateway, and an old question with a new gateway: both work until step 7 of section 9.
 - A channel with no kind rules, and Dana has Merge: the decision is stored. The same when the gateway seat has kinds in its grant.
