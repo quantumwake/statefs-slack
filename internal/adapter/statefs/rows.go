@@ -98,7 +98,7 @@ func decodePost(rec types.Record) (core.Post, error) {
 	}
 
 	content := contentOf(rec[fContent])
-	if kind == "post.question" && unreadableContent(rec[fContent], content) {
+	if core.IsQuestionKind(kind) && unreadableContent(rec[fContent], content) {
 		// Content of a question that cannot be read may have held a needs: the
 		// question is never a usual approval (core.ApprovalNeeds). Another post
 		// with bad content is a post with no content, as before.

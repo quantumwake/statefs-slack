@@ -48,3 +48,26 @@ func TestNeedsOfAStoredQuestion(t *testing.T) {
 		}
 	}
 }
+
+// A question whose kind says what it needs is read with the same care: bad
+// content may have held a needs that says something else.
+func TestNeedsOfAStoredAskKind(t *testing.T) {
+	for name, c := range map[string]struct {
+		content any
+		needs   string
+		ok      bool
+	}{
+		"in the WAL":                  {map[string]any{"text": "Merge?"}, "merge", true},
+		"sealed":                      {`{"text":"Merge?"}`, "merge", true},
+		"content that cannot be read": {`{"text":"x"`, "", false},
+		"sealed, another needs":       {`{"text":"x","needs":"delete"}`, "", false},
+	} {
+		p, err := decodePost(types.Record{"event_id": "01J6AAAAAAAAAAAAAAAAAAAA31", "kind": "post.ask_merge", "session_id": "25fde3bf-8c08-4b6a-957b-23feaf07ee33", "content": c.content})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if needs, ok := core.ApprovalNeeds(p); needs != c.needs || ok != c.ok {
+			t.Errorf("%s: needs %q, ok %v", name, needs, ok)
+		}
+	}
+}

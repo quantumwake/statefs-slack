@@ -26,6 +26,8 @@ func NeedsLabel(needs string) string { return needsPerms[needs] }
 // question is never a usual approval (fail closed). A needs is known only
 // when it is a string with exactly the words merge, release or delete: no
 // other letter case, no space, no other type, no list.
+//
+// The kind of a post.ask_… question says what it needs (askkind.go).
 func ApprovalNeeds(p Post) (needs string, ok bool) {
 	if unreadable, _ := p.Content[keyUnreadable].(bool); unreadable {
 		return "", false
@@ -38,12 +40,12 @@ func ApprovalNeeds(p Post) (needs string, ok bool) {
 		}
 	}
 	v, present := p.Content[keyNeeds]
-	if !present {
-		return "", true
-	}
 	s, isString := v.(string)
-	if !isString || needsPerms[s] == "" {
+	if present && (!isString || needsPerms[s] == "") {
 		return "", false
+	}
+	if IsAskKind(p.Kind) {
+		return askNeeds(p.Kind, s, present)
 	}
 	return s, true
 }
