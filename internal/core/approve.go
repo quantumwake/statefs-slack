@@ -193,13 +193,19 @@ func (i *Inbound) Decide(ctx context.Context, d Decision) error {
 		w = deciding{click: d, question: q, member: member, answer: decisionPost(q, d, handle, member)}
 		i.setDeciding(l.ConversationID, d.Question, w)
 	}
-	_, err := i.conv.Append(ctx, l.ConversationID, []Post{w.answer})
+	stored, err := i.append(ctx, l, w.answer)
 	if errors.Is(err, ErrKindNotAllowed) {
 		// Nothing is stored, and a new try gets the same answer. The question
 		// keeps its buttons: an admin can allow the kind, and then a click
 		// counts.
 		i.setDeciding(l.ConversationID, d.Question, deciding{})
 		return refuse(noteKindNotAllowed)
+	}
+	if err == nil && postInfo(stored, "decision") != w.click.Decided {
+		// An earlier decision is in the conversation, and this one is not.
+		i.setDeciding(l.ConversationID, d.Question, deciding{})
+		i.cfg.State.SetDecided(l.ConversationID, d.Question)
+		return refuse(answered)
 	}
 	if err != nil {
 		return fmt.Errorf("append to %s: %w", l.Conversation, err)

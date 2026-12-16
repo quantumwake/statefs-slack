@@ -28,6 +28,9 @@ const (
 
 // InboundConfig configures Inbound.
 type InboundConfig struct {
+	// Identity is the bridge's own statefs identity, as in OutboundConfig:
+	// the writer stamp of its rows.
+	Identity string
 	// PerUserPerMinute is the most messages one Slack user may send into
 	// one link in a minute (default 20).
 	PerUserPerMinute int
@@ -435,7 +438,7 @@ func (i *Inbound) HandleMessage(ctx context.Context, m Message) (Result, error) 
 	}
 	p = addr.put(p)
 
-	_, err = i.conv.Append(ctx, l.ConversationID, []Post{p})
+	_, err = i.append(ctx, l, p)
 	if errors.Is(err, ErrKindNotAllowed) {
 		i.whisper(ctx, m, noteKindNotAllowed)
 		return i.drop(ctx, l, m)
@@ -492,6 +495,41 @@ func pairEntry(p Pair) JournalEntry {
 // the kind rules of the conversation refused (SPEC-0008 §4).
 const noteKindNotAllowed = "This channel does not allow this action, so nothing was sent to statefs. Ask an admin to check the kinds that the Slack gateway may write here."
 
+// noteWithdrawalNotAllowed is the same for a message that the person deleted
+// in Slack.
+const noteWithdrawalNotAllowed = "You deleted a message, and this channel does not allow the gateway to say so in statefs. The text stays in statefs. Ask an admin to check the kinds that the Slack gateway may write here."
+
+// append writes one post, and answers the post that is stored. A try that
+// failed may be stored all the same, when only the reply was lost. So before
+// it answers ErrKindNotAllowed, which says that nothing is stored, it looks
+// for a row of the bridge with the same event id: that row is the answer.
+func (i *Inbound) append(ctx context.Context, l Link, p Post) (Post, error) {
+	_, err := i.conv.Append(ctx, l.ConversationID, []Post{p})
+	if !errors.Is(err, ErrKindNotAllowed) {
+		return p, err
+	}
+	head, herr := i.conv.Head(ctx, l.ConversationID)
+	if herr != nil {
+		return p, fmt.Errorf("look for a post that may be stored: %w", herr)
+	}
+	for from := max(0, head-ScanBack); from < head; {
+		rows, serr := i.conv.Scan(ctx, l.ConversationID, from, 500)
+		if serr != nil {
+			return p, fmt.Errorf("look for a post that may be stored: %w", serr)
+		}
+		if len(rows) == 0 {
+			break
+		}
+		for _, r := range rows {
+			if r.EventID == p.EventID && IsOwnRow(r, i.cfg.Identity) {
+				return r, nil
+			}
+			from = r.Position + 1
+		}
+	}
+	return p, err
+}
+
 // drop drops a message over the per-user limit, or one that the kind rules
 // refused, for good: its place is paired as a drop, in memory and in the
 // journal, so no catch-up reads it again, before or after a restart (SPEC
@@ -529,8 +567,9 @@ func (i *Inbound) withdraw(ctx context.Context, l Link, m Message) (Result, erro
 		name = ""
 	}
 	p := Withdrawal(m, target.EventID, name)
-	_, err = i.conv.Append(ctx, l.ConversationID, []Post{p})
+	_, err = i.append(ctx, l, p)
 	if errors.Is(err, ErrKindNotAllowed) {
+		i.whisper(ctx, m, noteWithdrawalNotAllowed)
 		return i.drop(ctx, l, m)
 	}
 	if err != nil {
