@@ -65,7 +65,7 @@ func (r *rig) outbound(cfg core.OutboundConfig) *core.Outbound {
 }
 
 func (r *rig) inbound(cfg core.InboundConfig) *core.Inbound {
-	cfg.State, cfg.Observe = r.state, r.obs.observe
+	cfg.State, cfg.Observe, cfg.Identity = r.state, r.obs.observe, "slack-gateway"
 	in := core.NewInbound(cfg, r.conv, r.slack, r.jr, r.clock)
 	in.Attach(r.link)
 	return in

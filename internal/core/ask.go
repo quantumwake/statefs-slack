@@ -210,7 +210,7 @@ func (i *Inbound) Ask(ctx context.Context, a Ask) error {
 		g.base = &base
 	}
 	post := g.addr.put(*g.base)
-	_, err := i.conv.Append(ctx, l.ConversationID, []Post{post})
+	_, err := i.append(ctx, l, post)
 	if errors.Is(err, ErrKindNotAllowed) {
 		g.done = true
 		i.markNotSent(ctx, a, g)

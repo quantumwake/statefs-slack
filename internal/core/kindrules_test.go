@@ -1,9 +1,11 @@
 package core_test
 
 import (
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/quantumwake/statefs-slack/internal/core"
 )
@@ -106,4 +108,95 @@ func TestTheKindsOfEachPermission(t *testing.T) {
 			t.Errorf("%s: %v, want %v", perm, got, want)
 		}
 	}
+}
+
+// A try that failed can be stored all the same. A refusal of the next try
+// does not mean that nothing is stored: the row that is there counts.
+func TestARefusalAfterALostReplyFindsTheStoredPost(t *testing.T) {
+	lost := errors.New("the connection broke")
+	t.Run("a click", func(t *testing.T) {
+		r := newApproveRig(t)
+		d := r.askKind(t, "post.ask_approval", nil)
+		r.conv.LoseReply(lost)
+		if err := r.in.Decide(bg, d); !errors.Is(err, lost) {
+			t.Fatalf("Decide = %v", err)
+		}
+		r.conv.AllowKinds(r.link.ConversationID, "post.comment")
+		r.decide(t, d)
+		r.said(t, "")
+		if up := r.slack.Updates(); len(up) != 1 || !strings.HasPrefix(up[0].Decision, "Approved") {
+			t.Fatalf("the message: %+v", up)
+		}
+		r.conv.AllowKinds(r.link.ConversationID)
+		d.ID, d.Decided = "click/other", core.DecisionRefused
+		r.decide(t, d)
+		r.said(t, "already answered")
+		if n := len(r.answerRows()); n != 1 {
+			t.Fatalf("%d decisions", n)
+		}
+	})
+	t.Run("another click after a restart", func(t *testing.T) {
+		r := newApproveRig(t)
+		d := r.askKind(t, "post.ask_approval", nil)
+		r.conv.LoseReply(lost)
+		_ = r.in.Decide(bg, d)
+		r.reload(t)
+		r.conv.AllowKinds(r.link.ConversationID, "post.comment")
+		d.ID, d.Decided = "click/other", core.DecisionRefused
+		r.decide(t, d)
+		r.said(t, "already answered")
+		if got := r.answerRows(); len(got) != 1 || len(r.slack.Updates()) != 0 {
+			t.Fatalf("%+v, updates %+v", got, r.slack.Updates())
+		}
+	})
+	t.Run("a message", func(t *testing.T) {
+		r := newTalkRig(t)
+		r.agent(t, "01J6AAAAAAAAAAAAAAAAAAAA10", "coder-two", sessP)
+		r.set(t, core.PermInstruct, core.TalkAll, t0)
+		m := r.slack.Say("C1", "U1", "@coder-two fix the build")
+		r.conv.LoseReply(lost)
+		if _, err := r.in.HandleMessage(bg, m); !errors.Is(err, lost) {
+			t.Fatalf("HandleMessage = %v", err)
+		}
+		r.conv.AllowKinds(r.link.ConversationID, "post.comment")
+		if got, err := r.in.HandleMessage(bg, m); err != nil || got != core.ResultCarried {
+			t.Fatalf("HandleMessage = %v, %v", got, err)
+		}
+		r.said(t, "")
+	})
+	t.Run("the search fails", func(t *testing.T) {
+		r := newApproveRig(t)
+		d := r.askKind(t, "post.ask_approval", nil)
+		r.conv.AllowKinds(r.link.ConversationID, "post.comment")
+		r.conv.Fail("Head", lost)
+		if err := r.in.Decide(bg, d); !errors.Is(err, lost) {
+			t.Fatalf("Decide = %v, want a new try", err)
+		}
+	})
+}
+
+// A copy of the row by another writer does not count as the bridge's own.
+func TestARefusalIgnoresARowOfAnotherWriter(t *testing.T) {
+	r := newApproveRig(t)
+	d := r.askKind(t, "post.ask_approval", nil)
+	rows := r.rows()
+	q := rows[len(rows)-1]
+	r.post(core.DecisionID(question1, time.UnixMilli(q.TSMs)), "post.decision", "Approved", func(p *core.Post) {
+		p.By, p.Tags, p.Content = "acme.agent", []string{core.TagBridge, core.TagSlack}, map[string]any{"slack": map[string]any{"decision": core.DecisionApproved}}
+	})
+	r.conv.AllowKinds(r.link.ConversationID, "post.comment")
+	r.decide(t, d)
+	r.said(t, notAllowed)
+}
+
+func TestARefusedWithdrawalSaysSo(t *testing.T) {
+	r := newTalkRig(t)
+	m := r.slack.Say("C1", "U1", "hello")
+	r.carry(t, m)
+	r.conv.AllowKinds(r.link.ConversationID, "post.comment")
+	del := core.Message{Team: m.Team, Channel: "C1", User: "U1", Subtype: "message_deleted", DeletedTS: m.TS, TS: core.TSOf(r.clock.Now())}
+	if got, err := r.in.HandleMessage(bg, del); err != nil || got != core.ResultDropped {
+		t.Fatalf("HandleMessage = %v, %v", got, err)
+	}
+	r.said(t, "stays in statefs")
 }

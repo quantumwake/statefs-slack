@@ -22,6 +22,7 @@ type FakeConversations struct {
 	byName map[string]string
 	denied map[string]bool
 	convs  map[string]*fakeConv
+	lost   error              // the next Append stores, and answers this
 	errs   map[string][]error // op → errors to answer, one per call
 	seq    int
 }
@@ -80,6 +81,14 @@ func (f *FakeConversations) Fail(op string, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.errs[op] = append(f.errs[op], err)
+}
+
+// LoseReply makes the next Append store its posts and answer err, as when the
+// connection breaks before the answer arrives.
+func (f *FakeConversations) LoseReply(err error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lost = err
 }
 
 // Junk appends a row that does not decode.
@@ -276,7 +285,8 @@ func (f *FakeConversations) Append(_ context.Context, id string, posts []Post) (
 		p.By = f.identity
 		f.push(id, fakeRow{post: p})
 	}
-	return first, nil
+	err, f.lost = f.lost, nil
+	return first, err
 }
 
 // Wait implements Conversations.

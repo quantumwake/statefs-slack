@@ -65,7 +65,7 @@ func serve(ctx context.Context, cfg config.Config, bot, appToken string, log *sl
 		Identity: identity, Kinds: cfg.Out.Kinds, MaxBytes: cfg.Out.MaxBytes, State: state, Observe: metrics.Observe,
 	}, conv, sl, journal, clock)
 	in := core.NewInbound(core.InboundConfig{
-		PerUserPerMinute: cfg.In.PerUserPerMinute, MaxBytes: cfg.In.MaxBytes, State: state, Observe: metrics.Observe,
+		Identity: identity, PerUserPerMinute: cfg.In.PerUserPerMinute, MaxBytes: cfg.In.MaxBytes, State: state, Observe: metrics.Observe,
 	}, conv, sl, journal, clock)
 	listener := slackadapter.NewListener(sl, in, slackadapter.ListenerConfig{AppToken: appToken, Log: log})
 

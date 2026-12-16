@@ -230,7 +230,7 @@ func (f orgFactory) Build(ctx context.Context, spec app.OrgSpec) (app.Instance, 
 	}, conv, sl, journal, clock)
 	address := f.addresser(spec, sc, identity, conv, clock)
 	in := core.NewInbound(core.InboundConfig{
-		PerUserPerMinute: cfg.In.PerUserPerMinute, MaxBytes: cfg.In.MaxBytes, State: state, Observe: metrics.Observe,
+		Identity: identity, PerUserPerMinute: cfg.In.PerUserPerMinute, MaxBytes: cfg.In.MaxBytes, State: state, Observe: metrics.Observe,
 		Address: address, Whisper: sl,
 	}, conv, sl, journal, clock)
 	log := f.log.With("tenant", spec.Org.Tenant, "slug", spec.Org.TenantSlug, "team", team)
