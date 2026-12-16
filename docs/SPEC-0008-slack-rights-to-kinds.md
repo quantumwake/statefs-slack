@@ -275,10 +275,12 @@ The gateway and parley are not updated at the same moment. A parley from before 
 1. statefs: RFC-0035.
 2. Gateway: it reads the new questions (`post.ask_…`) and the old ones. It still writes the old answers: the answer to `post.ask_merge` has `content.slack.needs: "merge"`, and the same for `release` and `delete`. The answer to `post.ask_approval` has no `needs`.
 3. parley: it reads both forms, and writes the new questions. This is release 0.5.0.
-4. Gateway: it writes `post.instruct` and `post.decision`.
+4. Gateway: it writes `post.instruct` and `post.decision`. It also stops after a refusal of gate 2, as section 4 says. Before this step, the gateway tries the click again.
 5. home: the Slack plugin page in sections 5 and 6.
 6. An admin turns on the kind rules of a channel.
 7. The old form goes away: the tag `approve`, `content.needs` and `content.slack.right`.
+
+**Between step 6 and step 7, the rules do not limit who can ask.** An account with no grant for `post.ask_merge` can still write an old question: `post.question` with the tag `approve` and `needs: "merge"`. This gives no false approval, because a person with Merge must click. To limit who can ask before step 7, remove `post.question` from the kinds for everyone.
 
 ## 10. Tests
 
