@@ -273,7 +273,7 @@ statefs has a part of this already. An application can act as an identity (`act_
 The gateway and parley are not updated at the same moment. A parley from before this change does not show a kind that it does not know. So each side first reads both forms, and writes the new form only after the other side can read it:
 
 1. statefs: RFC-0035.
-2. Gateway: it reads the new questions (`post.ask_…`) and the old ones. It still writes the old answers.
+2. Gateway: it reads the new questions (`post.ask_…`) and the old ones. It still writes the old answers: the answer to `post.ask_merge` has `content.slack.needs: "merge"`, and the same for `release` and `delete`. The answer to `post.ask_approval` has no `needs`.
 3. parley: it reads both forms, and writes the new questions. This is release 0.5.0.
 4. Gateway: it writes `post.instruct` and `post.decision`.
 5. home: the Slack plugin page in sections 5 and 6.
