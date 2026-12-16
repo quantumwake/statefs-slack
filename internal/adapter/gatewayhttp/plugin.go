@@ -82,6 +82,10 @@ type Permission struct {
 	// Parent names the permission that this one needs: it counts only for a
 	// person who has the parent too (SPEC-0007 §1).
 	Parent string `json:"parent,omitempty"`
+	// Kinds are the kinds of posts that this permission needs on a statefs
+	// channel with kind rules (SPEC-0008 §5). The gateway does not check
+	// them: statefs does, when the post is written.
+	Kinds []string `json:"kinds"`
 }
 
 // Call is one call of the API with no words of its own.
@@ -205,14 +209,17 @@ type Action struct {
 
 // Link describes what a link is and what the page does to make and end one.
 type Link struct {
-	Label   string `json:"label"`
-	Method  string `json:"method"`
-	Path    string `json:"path"`
-	Body    []Body `json:"body,omitempty"`
-	Notice  string `json:"notice,omitempty"`
-	Grant   string `json:"grant,omitempty"`
-	Revoke  string `json:"revoke,omitempty"`
-	Default string `json:"default,omitempty"`
+	Label  string `json:"label"`
+	Method string `json:"method"`
+	Path   string `json:"path"`
+	Body   []Body `json:"body,omitempty"`
+	Notice string `json:"notice,omitempty"`
+	Grant  string `json:"grant,omitempty"`
+	// GrantKinds are the kinds that go with Grant on a statefs channel with
+	// kind rules: what the seat of the plugin writes (SPEC-0008 §5).
+	GrantKinds []string `json:"grant_kinds,omitempty"`
+	Revoke     string   `json:"revoke,omitempty"`
+	Default    string   `json:"default,omitempty"`
 }
 
 // Body is one field of a link's body: where its values come from.
@@ -339,12 +346,12 @@ func Description() Plugin {
 			Get: Call{Method: "GET", Path: "/v1/slack/links/{conversation}/permissions"},
 			Set: Call{Method: "PUT", Path: "/v1/slack/links/{conversation}/permissions", Body: slices.Concat([]string{core.PermTalk, core.PermApprove, core.PermInstruct}, core.SubPerms)},
 			Items: []Permission{
-				{Name: core.PermTalk, Label: "Talk", Help: "Who can talk to an agent from this Slack channel: with /statefs ask, with a reply in its thread, or with its name at the start of a message. They must connect their statefs account first (/statefs connect)."},
-				{Name: core.PermApprove, Label: "Approve", Help: "Who can answer an agent that asks for approval, with the buttons Approve and Refuse in this Slack channel. Give it to few people: anyone who controls their Slack account can approve. It is for normal work, not for deploys or deletes."},
-				{Name: core.PermInstruct, Label: "Instruct", Includes: core.Includes(core.PermInstruct), Help: "Who can tell an agent to do ordinary work from this Slack channel. It includes Talk and Approve. Anyone who controls their Slack account can do it, so give it to few people. It is not for merges, releases or deletes: they have their own settings, below."},
-				{Name: core.PermMerge, Label: "Merge", Parent: core.PermInstruct, Help: "Who can approve a merge to a main branch, with a click on a question that needs Merge. They need Instruct too: without it, this setting does nothing. Anyone who controls their Slack account can approve, so give it to few people. Do not choose all connected members unless you accept that each of them can merge."},
-				{Name: core.PermRelease, Label: "Release", Parent: core.PermInstruct, Help: "Who can approve a tag, a release or a deploy, with a click on a question that needs Release. They need Instruct too: without it, this setting does nothing. Anyone who controls their Slack account can approve, so give it to few people. Do not choose all connected members unless you accept that each of them can release."},
-				{Name: core.PermDelete, Label: "Delete", Parent: core.PermInstruct, Help: "Who can approve a delete of data, a namespace or a resource, with a click on a question that needs Delete. They need Instruct too: without it, this setting does nothing. A delete cannot be undone. Give it to one or two people. Do not choose all connected members unless you accept that each of them can delete."},
+				{Name: core.PermTalk, Label: "Talk", Kinds: core.PermKinds(core.PermTalk), Help: "Who can talk to an agent from this Slack channel: with /statefs ask, with a reply in its thread, or with its name at the start of a message. They must connect their statefs account first (/statefs connect)."},
+				{Name: core.PermApprove, Label: "Approve", Kinds: core.PermKinds(core.PermApprove), Help: "Who can answer an agent that asks for approval, with the buttons Approve and Refuse in this Slack channel. Give it to few people: anyone who controls their Slack account can approve. It is for normal work, not for deploys or deletes."},
+				{Name: core.PermInstruct, Label: "Instruct", Kinds: core.PermKinds(core.PermInstruct), Includes: core.Includes(core.PermInstruct), Help: "Who can tell an agent to do ordinary work from this Slack channel. It includes Talk and Approve. Anyone who controls their Slack account can do it, so give it to few people. It is not for merges, releases or deletes: they have their own settings, below."},
+				{Name: core.PermMerge, Label: "Merge", Kinds: core.PermKinds(core.PermMerge), Parent: core.PermInstruct, Help: "Who can approve a merge to a main branch, with a click on a question that needs Merge. They need Instruct too: without it, this setting does nothing. Anyone who controls their Slack account can approve, so give it to few people. Do not choose all connected members unless you accept that each of them can merge."},
+				{Name: core.PermRelease, Label: "Release", Kinds: core.PermKinds(core.PermRelease), Parent: core.PermInstruct, Help: "Who can approve a tag, a release or a deploy, with a click on a question that needs Release. They need Instruct too: without it, this setting does nothing. Anyone who controls their Slack account can approve, so give it to few people. Do not choose all connected members unless you accept that each of them can release."},
+				{Name: core.PermDelete, Label: "Delete", Kinds: core.PermKinds(core.PermDelete), Parent: core.PermInstruct, Help: "Who can approve a delete of data, a namespace or a resource, with a click on a question that needs Delete. They need Instruct too: without it, this setting does nothing. A delete cannot be undone. Give it to one or two people. Do not choose all connected members unless you accept that each of them can delete."},
 			},
 		},
 		Choices: []Action{{Name: "channels", Label: "Slack channels", Method: "GET", Path: "/v1/slack/channels"}},
@@ -357,7 +364,7 @@ func Description() Plugin {
 					{Name: "channel", Label: "Slack channel", Source: "/v1/slack/channels"},
 				},
 				Notice: "Everything in this channel will be visible to everyone in your Slack workspace.",
-				Grant:  "write",
+				Grant:  "write", GrantKinds: core.BridgeKinds(),
 			},
 			"remove": {Label: "Stop showing", Method: "DELETE", Path: "/v1/slack/links/{conversation}", Revoke: "write"},
 		},

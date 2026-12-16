@@ -271,7 +271,7 @@ func (x *Conversations) Append(ctx context.Context, id string, posts []core.Post
 	}
 	if err != nil {
 		x.dropAppender(id, app)
-		return 0, fmt.Errorf("append to %s: %w", id, err)
+		return 0, fmt.Errorf("append to %s: %w", id, kindRefusal(err))
 	}
 	return res.RowStart, nil
 }

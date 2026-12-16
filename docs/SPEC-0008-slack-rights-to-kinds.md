@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Draft, 2026-12-15. Not built. |
+| Status | 2026-12-15. Steps 1 to 4 of section 9 are built. The plugin page in home (step 5) is not. |
 | Builds on | [SPEC-0006](SPEC-0006-approval-gates.md) (Approve), [SPEC-0007](SPEC-0007-instruct-and-choices.md) (Instruct, Merge, Release, Delete) |
 | Needs | [statefs RFC-0035](https://github.com/quantumwake/statefs/pull/11) (allowed kinds) |
 | Replaces | The tag `approve` (SPEC-0006), `content.needs` and `content.slack.right` (SPEC-0007) |
@@ -148,7 +148,7 @@ classDiagram
 |---|---|
 | `reply_to`, `content.slack.question` | the event id of the question |
 | `content.slack.position` | the position of the question in the channel. A yes for one row is never a yes for a different row. |
-| `content.slack.question_kind` | the kind of the question, for example `post.ask_merge`. It replaces `needs`. The answer to an old question (`post.question`) has `needs` too, because that kind does not name the permission. |
+| `content.slack.question_kind` | the kind of the question, for example `post.ask_merge`. It replaces `needs`. The answer to an old question (`post.question`) is a `post.answer` with `needs`, and has no `question_kind`. |
 | `to` | the session that asked |
 | `content.slack.decision` | `approved`, `refused`, or `chosen` |
 | `content.slack.choice` | the id of the choice, only with `chosen`. It is a separate field because an agent writes the choices, and a choice can have the id `approved`. |
@@ -177,7 +177,7 @@ The gateway writes `content.slack.member` only when the person had the right at 
 | Plugin description, `links.add` | new field `grant_kinds`: the kinds that the seat of the gateway needs |
 | Answer of `GET /auth/ticket` in statefs | new field `kinds`, beside `verbs`. It is a part of RFC-0035. |
 
-**The kinds of the gateway seat:** `post.comment`, `post.status`, `post.request`, `post.instruct`, `post.decision`. It does not get the `post.ask_…` kinds, because agents ask and the gateway answers.
+**The kinds of the gateway seat:** `post.comment`, `post.status`, `post.instruct`, `post.decision`, and `post.answer` until step 7 of section 9. `post.request` comes with `/statefs request`. The seat does not get the `post.ask_…` kinds, because agents ask and the gateway answers.
 
 **The Slack plugin page** (its texts are in section 6)
 
@@ -275,7 +275,7 @@ The gateway and parley are not updated at the same moment. A parley from before 
 1. statefs: RFC-0035.
 2. Gateway: it reads the new questions (`post.ask_…`) and the old ones. It still writes the old answers: the answer to `post.ask_merge` has `content.slack.needs: "merge"`, and the same for `release` and `delete`. The answer to `post.ask_approval` has no `needs`.
 3. parley: it reads both forms, and writes the new questions. This is release 0.5.0.
-4. Gateway: it writes `post.instruct` and `post.decision`. It also stops after a refusal of gate 2, as section 4 says. Before this step, the gateway tries the click again.
+4. Gateway: it writes `post.instruct`, and `post.decision` for a `post.ask_…` question. An old question still gets an old answer (`post.answer` with `needs`), because the agent that asked can have an old parley. Before this step, each agent needs parley 0.5.0: an older parley does not show a `post.instruct`. The gateway also stops after a refusal of gate 2, as section 4 says. Before this step, the gateway tries the click again.
 5. home: the Slack plugin page in sections 5 and 6.
 6. An admin turns on the kind rules of a channel.
 7. The old form goes away: the tag `approve`, `content.needs` and `content.slack.right`.

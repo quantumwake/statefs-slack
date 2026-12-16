@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -28,6 +29,8 @@ type FakeConversations struct {
 type fakeConv struct {
 	rows   []fakeRow
 	change chan struct{} // closed and replaced on every append
+	// allowed are the kinds that Append takes; nil is no kind rules.
+	allowed []string
 }
 
 type fakeRow struct {
@@ -61,6 +64,14 @@ func (f *FakeConversations) Deny(name string, denied bool) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.denied[name] = denied
+}
+
+// AllowKinds gives a conversation kind rules: Append takes only these kinds.
+// With no kinds, the conversation has no rules again.
+func (f *FakeConversations) AllowKinds(id string, kinds ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.convs[id].allowed = kinds
 }
 
 // Fail makes the next call of op (Resolve, Head, Scan, Append, Wait)
@@ -252,6 +263,11 @@ func (f *FakeConversations) Append(_ context.Context, id string, posts []Post) (
 	for _, p := range posts {
 		if err := CheckBridgePost(p); err != nil {
 			return 0, err
+		}
+	}
+	for _, p := range posts {
+		if c.allowed != nil && !slices.Contains(c.allowed, p.Kind) {
+			return 0, ErrKindNotAllowed
 		}
 	}
 	first := int64(len(c.rows))

@@ -105,7 +105,10 @@
 #               members with the gateway's own seat. A post.ask_merge
 #               (SPEC-0008) needs Merge, and an unknown ask has no buttons.
 #               With PARLEY_BIN set, the true parley asks, and its `approve
-#               check` judges the click: yes, no, and no proof
+#               check` judges the click: yes, no, and no proof. Then the
+#               channel gets kind rules (statefs RFC-0035): without the kinds
+#               the gateway stores nothing, says so in private and does not
+#               try again; with them, the same click and an instruction count
 #   oauth-mirror  v1's mirroring for the org that Add to Slack installed, out
 #               and in (in is through HTTPS events); then Slack sends
 #               app_uninstalled over HTTPS: the org is marked disconnected
@@ -1234,14 +1237,15 @@ step_talk() {
   out=$(click "$E_USER" Approve); [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "a click was answered $(jq -c . <<<"$out")"
   ask_answered() { [ "$(ask_answers | jq length)" = 1 ]; }
   wait_until 60 "the answer to the post.ask_merge" ask_answered
-  [ "$(rows_q "$E" "$E_GEN" '[.[] | select((.reply_to // "") == "'"$(eid 54)"'")][0] | [.kind, .to, ._by, (c|.slack.decision), (c|.slack.needs)] | join(",")')" = "post.answer,$s1,$(bridge "$E"),approved,merge" ] || fail "the answer to the post.ask_merge is wrong: $(ask_answers)"
+  [ "$(rows_q "$E" "$E_GEN" '[.[] | select((.reply_to // "") == "'"$(eid 54)"'")][0] | [.kind, .to, ._by, (c|.slack.decision), (c|.slack.question_kind), (c|.slack.needs // "no needs")] | join(",")')" = "post.decision,$s1,$(bridge "$E"),approved,post.ask_merge,no needs" ] || fail "the answer to the post.ask_merge is wrong: $(ask_answers)"
   # an ask that the gateway does not know is shown, and nobody can answer it
   agent_row "$E" "$E_GEN" "$(eid 55)" "one-$RUN" "$s1" "deploy it $RUN" post.ask_deploy
   no_buttons() { [ "$(posted_q oauthco '[.[] | select((.text // "") | contains("deploy it '"$RUN"'"))][0].blocks | tostring | contains("No buttons") and (contains("\"actions\"") | not)')" = true ]; }
   wait_until 60 "the unknown ask with no buttons" no_buttons
-  echo "PASS talk ask kinds: a post.ask_merge shows that it needs Merge; a person with Approve only is refused; a person with Instruct and Merge answers it, and the answer names merge; an unknown ask has no buttons"
+  echo "PASS talk ask kinds: a post.ask_merge shows that it needs Merge; a person with Approve only is refused; a person with Instruct and Merge answers it with a post.decision that names post.ask_merge; an unknown ask has no buttons"
 
   [ -z "${PARLEY_BIN:-}" ] || talk_parley
+  talk_kinds
 
   # the admin ends it
   gw "$te" DELETE "/v1/slack/people/$E_USER"; expect 204 "remove the connection"
@@ -1306,6 +1310,56 @@ talk_parley() {
   [ "$(answers_to "$forged")" = 2 ] || fail "the false answers are not in the conversation"
   parley_check 2 "no answer with the gateway's stamp (2 without" "a false answer of an administrator" "$forged" --needs release
   echo "PASS talk parley: the true parley asks with post.ask_merge; its check says yes after Approve and no after Refuse; it finds no proof before the click, with no --needs, with another --needs, and for a false answer in the old and the new form"
+}
+
+# talk_kinds: the second gate of SPEC-0008. A part of step_talk: the person
+# has Instruct and Merge.
+talk_kinds() {
+  local ns seat q="merge under rules $RUN" out
+  te=$(tok "$E" admin)
+  ns=$(gwadmin conversation "$E" "$E_GEN"); seat=$(bridge "$E")
+  # A ticket holds the kinds for up to 5 minutes: a new worker asks for a new one.
+  new_worker() {
+    kubectl -n "$NS" rollout restart "deployment/$RELEASE-worker" >/dev/null
+    kubectl -n "$NS" rollout status "deployment/$RELEASE-worker" --timeout=120s >/dev/null
+  }
+  dir "$te" PUT "/api/v1/cluster/namespaces/$ns/allowed-kinds" '{"everyone":["post.comment","post.status","post.ask_merge"],"by_grant":["post.instruct","post.decision","post.answer"]}'
+  expect 200 "set the kind rules"
+  new_worker
+
+  agent_row "$E" "$E_GEN" "$(eid 58)" "one-$RUN" "$s1" "$q" post.ask_merge
+  ruled_ts() { slack_get oauthco "/control/messages?channel=$E_CH_GEN" | jq -r --arg t "$q" '[.messages[] | select((.text // "") | contains($t))][0].ts // ""'; }
+  has_ruled() { [ -n "$(ruled_ts)" ]; }
+  wait_until 90 "the question under the rules in Slack" has_ruled
+  q_ts=$(ruled_ts)
+  ruled() { rows_q "$E" "$E_GEN" '[.[] | select((.reply_to // "") == "'"$(eid 58)"'")]'; }
+  not_allowed() { whispers '[.[] | select(.user == "'"$E_USER"'" and (.text | contains("does not allow this action")))] | length'; }
+  out=$(click "$E_USER" Approve); [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "a click was answered $(jq -c . <<<"$out")"
+  one_note() { [ "$(not_allowed)" = 1 ]; }
+  wait_until 60 "the private note for the click" one_note
+  slack_says "$E_USER" "@one-$RUN do it under rules $RUN" ""
+  two_notes() { [ "$(not_allowed)" = 2 ]; }
+  wait_until 60 "the private note for the instruction" two_notes
+  sleep 10 # a click that was tried again would say it again
+  [ "$(not_allowed)" = 2 ] || fail "the gateway tried a refused post again: $(not_allowed) notes"
+  [ "$(psql "SELECT count(*) FROM inbox")" = 0 ] || fail "a refused click is still in the inbox"
+  [ "$(ruled | jq length)" = 0 ] || fail "the rules let a decision through: $(ruled)"
+  rows_ok "$E" "$E_GEN" '[.[] | select((c|.text // "") | contains("do it under rules '"$RUN"'"))] | length == 0' || fail "the rules let an instruction through"
+
+  dir "$te" POST /api/v1/tenant/grants "$(jq -nc --arg u "$seat" --arg n "$ns" '{username:$u,namespace:$n,access:"write",kinds:["post.instruct","post.decision","post.answer"]}')"
+  expect 200 "give the seat of the gateway its kinds"
+  new_worker
+  out=$(click "$E_USER" Approve); [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "a click was answered $(jq -c . <<<"$out")"
+  has_ruled_answer() { [ "$(ruled | jq -r '[.[] | [.kind, ._by, (c|.slack.decision)] | join(",")] | join(";")')" = "post.decision,$seat,approved" ]; }
+  wait_until 90 "the decision after the grant" has_ruled_answer
+  slack_says "$E_USER" "@one-$RUN do it with the grant $RUN" ""
+  instructed() { rows_ok "$E" "$E_GEN" '[.[] | select((c|.text // "") | contains("do it with the grant '"$RUN"'")) | select(.kind == "post.instruct" and .to == "'"$s1"'" and (c|.slack.right) == "instruct")] | length == 1'; }
+  wait_until 60 "the post.instruct" instructed
+
+  dir "$te" DELETE "/api/v1/cluster/namespaces/$ns/allowed-kinds"
+  case "$HTTP_CODE" in 200|204) ;; *) fail "remove the kind rules: HTTP $HTTP_CODE $HTTP_BODY" ;; esac
+  new_worker
+  echo "PASS talk kinds: with kind rules and no kinds for the gateway, a click and an instruction store nothing, each gives one private note and is not tried again; with the kinds, the click is a post.decision and the message is a post.instruct"
 }
 
 # ---- socket: /statefs, its form and the buttons of an org with its own Slack app ------------------------------------

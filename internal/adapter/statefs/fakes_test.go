@@ -1,6 +1,7 @@
 package statefs
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -39,9 +40,10 @@ type fakeStatefs struct {
 	tickets           bool            // the directory mints tickets (else 404)
 	events            bool            // the member serves the live tail
 	enrolls           []map[string]any
-	appendEr          int // answer this HTTP code to appends (0: ok)
-	findCode          int // answer this HTTP code to finds
-	tickCode          int // answer this HTTP code to tickets (overrides deny)
+	appendEr          int    // answer this HTTP code to appends (0: ok)
+	appendSays        string // the body of that answer
+	findCode          int    // answer this HTTP code to finds
+	tickCode          int    // answer this HTTP code to tickets (overrides deny)
 	routeErr          map[string]int
 	changed           chan struct{}
 	hideFinds         int // the next n finds answer nothing
@@ -276,7 +278,7 @@ func (f *fakeStatefs) append(w http.ResponseWriter, r *http.Request, id string) 
 	if f.appendEr != 0 {
 		code := f.appendEr
 		f.mu.Unlock()
-		http.Error(w, "append refused", code)
+		http.Error(w, cmp.Or(f.appendSays, "append refused"), code)
 		return
 	}
 	if _, ok := f.rows[id]; !ok {

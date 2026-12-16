@@ -39,8 +39,9 @@ type Address struct {
 	Note string
 }
 
-// put adds the address to a post. An address of nobody leaves the post as
-// Translate made it.
+// put adds the address to a post: an instruction is a post.instruct, and any
+// other addressed message stays a post.comment. An address of nobody leaves
+// the post as Translate made it.
 func (a Address) put(p Post) Post {
 	if a.To == "" {
 		return p
@@ -59,6 +60,9 @@ func (a Address) put(p Post) Post {
 	}
 	p.Content = map[string]any{"slack": info}
 	p.To, p.ReplyTo = a.To, a.ReplyTo
+	if a.Right == RightInstruct {
+		p.Kind = kindInstruct
+	}
 	return p
 }
 

@@ -51,7 +51,7 @@ func Translate(m Message, l Link, handle string, pairs PairLookup, maxBytes int)
 
 	return Post{
 		EventID:     id,
-		Kind:        "post.comment",
+		Kind:        kindComment,
 		Role:        "user",
 		Source:      SourceBridge,
 		Participant: SlackParticipant(handle, who),
@@ -81,7 +81,7 @@ func withdrawer(m Message) string {
 func Withdrawal(m Message, withdrawn, handle string) Post {
 	return Post{
 		EventID:     WithdrawID(m.Team, m.Channel, m.DeletedTS, m.TS),
-		Kind:        "post.status",
+		Kind:        kindStatus,
 		Role:        "user",
 		Source:      SourceBridge,
 		Participant: SlackParticipant(handle, withdrawer(m)),

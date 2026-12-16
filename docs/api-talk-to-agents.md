@@ -18,12 +18,12 @@ The contract between the gateway and home for [SPEC-0005](SPEC-0005-agents-in-sl
   "get": {"method": "GET", "path": "/v1/slack/links/{conversation}/permissions"},
   "set": {"method": "PUT", "path": "/v1/slack/links/{conversation}/permissions"},
   "items": [
-    {"name": "talk", "label": "Talk", "help": "…"},
-    {"name": "approve", "label": "Approve", "help": "…"},
-    {"name": "instruct", "label": "Instruct", "includes": ["talk", "approve"], "help": "…"},
-    {"name": "merge", "label": "Merge", "parent": "instruct", "help": "…"},
-    {"name": "release", "label": "Release", "parent": "instruct", "help": "…"},
-    {"name": "delete", "label": "Delete", "parent": "instruct", "help": "…"}
+    {"name": "talk", "label": "Talk", "kinds": ["post.comment"], "help": "…"},
+    {"name": "approve", "label": "Approve", "kinds": ["post.ask_approval", "post.decision"], "help": "…"},
+    {"name": "instruct", "label": "Instruct", "kinds": ["post.instruct"], "includes": ["talk", "approve"], "help": "…"},
+    {"name": "merge", "label": "Merge", "kinds": ["post.ask_merge", "post.decision"], "parent": "instruct", "help": "…"},
+    {"name": "release", "label": "Release", "kinds": ["post.ask_release", "post.decision"], "parent": "instruct", "help": "…"},
+    {"name": "delete", "label": "Delete", "kinds": ["post.ask_delete", "post.decision"], "parent": "instruct", "help": "…"}
   ]
 }
 ```
@@ -58,6 +58,7 @@ Errors: `code_expired` (410: unknown, used or expired; the gateway cannot tell w
   - `connected` is not `member`: the selection has stopped. Show "not active: select again".
 - `items` is the list of permissions to show. `get` answers one object for each, by `name`. Today: `talk` (SPEC-0005), `approve` (SPEC-0006, Part A) and `instruct` (SPEC-0007).
 - `includes` on an item names the permissions that it gives too. **Instruct includes Talk and Approve**: a person whom the link gives Instruct can talk to agents and answer their questions, also when Talk and Approve name nobody. The gateway enforces this; home only draws it. `merge`, `release` and `delete` have `parent: "instruct"`: a person has one only when the link gives them Instruct too (older than the click), whatever is stored for the sub-permission. A question that has `needs: "merge"` (or release, delete) is approved only by a person with that permission. The other items have no `includes`.
+- `kinds` on an item names the kinds of posts that the permission needs on a statefs channel with kind rules ([SPEC-0008](SPEC-0008-slack-rights-to-kinds.md) §5). `link_actions.add.grant_kinds` names the kinds that the seat of the gateway needs there: home sends them with the `write` grant. On a channel with no kind rules, neither has an effect.
 - `set` takes `{"talk": {"mode", "users": [{"slack_user", "member"}]}, "approve": {…the same…}, "instruct": {…the same…}, "merge": {…}, "release": {…}, "delete": {…}}`. Send any of them. A permission that the body does not name stays as it is: a page that does not know `instruct` and sends only `talk` and `approve` never resets it, and a page that does not know `merge`, `release` or `delete` never resets them. When one is refused, none is stored.
   - For a user who is already in the list, send `member` back as you got it. Then a save for another reason changes nothing for them, also when their selection has stopped.
   - For a user from the search, send the `member` of the search, or `null`.
@@ -69,7 +70,7 @@ Errors: `code_expired` (410: unknown, used or expired; the gateway cannot tell w
 
 ## The mark on a post
 
-For an agent, the gateway writes `content.slack.right` on each addressed message (a thread reply, a typed name, a question of `/statefs ask`): `"talk"` or `"instruct"`, the widest right that the writer had when the worker read the permissions. A button answer (`content.slack.decision`) never has a `right`. A post with no `right` (a person who is not connected, or an old gateway) gives the agent no right.
+For an agent, the gateway writes `content.slack.right` on each addressed message (a thread reply, a typed name, a question of `/statefs ask`): `"talk"` or `"instruct"`, the widest right that the writer had when the worker read the permissions. A button answer (`content.slack.decision`) never has a `right`. A post with no `right` (a person who is not connected, or an old gateway) gives the agent no right. A post with `"instruct"` has the kind `post.instruct`; one with `"talk"` is a `post.comment` (SPEC-0008).
 
 ```json
 "slack": {"member": "dana", "user": "U07DANA", "address": "thread", "right": "instruct"}

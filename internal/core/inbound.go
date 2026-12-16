@@ -435,7 +435,12 @@ func (i *Inbound) HandleMessage(ctx context.Context, m Message) (Result, error) 
 	}
 	p = addr.put(p)
 
-	if _, err := i.conv.Append(ctx, l.ConversationID, []Post{p}); err != nil {
+	_, err = i.conv.Append(ctx, l.ConversationID, []Post{p})
+	if errors.Is(err, ErrKindNotAllowed) {
+		i.whisper(ctx, m, noteKindNotAllowed)
+		return i.drop(ctx, l, m)
+	}
+	if err != nil {
 		return ResultIgnored, fmt.Errorf("append to %s: %w", l.Conversation, err)
 	}
 
@@ -483,9 +488,14 @@ func pairEntry(p Pair) JournalEntry {
 	}
 }
 
-// drop drops a message over the per-user limit, for good: its place is
-// paired as a drop, in memory and in the journal, so no catch-up reads
-// it again, before or after a restart (SPEC §4.3).
+// noteKindNotAllowed is the private answer to a person whose message or click
+// the kind rules of the conversation refused (SPEC-0008 §4).
+const noteKindNotAllowed = "This channel does not allow this action, so nothing was sent to statefs. Ask an admin to check the kinds that the Slack gateway may write here."
+
+// drop drops a message over the per-user limit, or one that the kind rules
+// refused, for good: its place is paired as a drop, in memory and in the
+// journal, so no catch-up reads it again, before or after a restart (SPEC
+// §4.3).
 func (i *Inbound) drop(ctx context.Context, l Link, m Message) (Result, error) {
 	pair := Pair{Conversation: l.Conversation, ConversationID: l.ConversationID, Channel: l.Channel, TS: m.TS, Dir: DirDrop}
 	if IsReply(m) {
@@ -519,7 +529,11 @@ func (i *Inbound) withdraw(ctx context.Context, l Link, m Message) (Result, erro
 		name = ""
 	}
 	p := Withdrawal(m, target.EventID, name)
-	if _, err := i.conv.Append(ctx, l.ConversationID, []Post{p}); err != nil {
+	_, err = i.conv.Append(ctx, l.ConversationID, []Post{p})
+	if errors.Is(err, ErrKindNotAllowed) {
+		return i.drop(ctx, l, m)
+	}
+	if err != nil {
 		return ResultIgnored, fmt.Errorf("append to %s: %w", l.Conversation, err)
 	}
 	pair := Pair{EventID: p.EventID, Conversation: l.Conversation, ConversationID: l.ConversationID, Channel: l.Channel, TS: m.TS, Dir: DirIn}

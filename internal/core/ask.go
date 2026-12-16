@@ -210,7 +210,13 @@ func (i *Inbound) Ask(ctx context.Context, a Ask) error {
 		g.base = &base
 	}
 	post := g.addr.put(*g.base)
-	if _, err := i.conv.Append(ctx, l.ConversationID, []Post{post}); err != nil {
+	_, err := i.conv.Append(ctx, l.ConversationID, []Post{post})
+	if errors.Is(err, ErrKindNotAllowed) {
+		g.done = true
+		i.markNotSent(ctx, a, g)
+		return refuse(noteKindNotAllowed)
+	}
+	if err != nil {
 		return fmt.Errorf("append to %s: %w", l.Conversation, err)
 	}
 	g.done = true
