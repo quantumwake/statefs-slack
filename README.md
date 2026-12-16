@@ -71,6 +71,7 @@ A statefs channel goes public when its owner grants the bridge identity read and
 | [Gateway spec](docs/SPEC-0002-hosted.md) | The hosted gateway: one service for many organizations, connected from home (built; see its §10 for what the build changed). Operating it: [install.md](docs/install.md#operating-the-gateway). |
 | [SPEC-0004](docs/SPEC-0004-leases.md) | Draft: every replica works, one lease per link, Slack messages through statefs (not Postgres). |
 | [SPEC-0007](docs/SPEC-0007-instruct-and-choices.md) | The Instruct permission, questions with choices, requests with a live status, all from Slack. |
+| [SPEC-0008](docs/SPEC-0008-slack-rights-to-kinds.md) | Draft: each right in Slack becomes a kind of post, and the channel can limit the kinds. |
 | [Spec](docs/SPEC.md) | The rules: what goes out, what comes in, the invariants and the security notes. |
 
 ## License
