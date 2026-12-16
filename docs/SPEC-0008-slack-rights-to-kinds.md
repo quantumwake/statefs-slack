@@ -136,10 +136,34 @@ classDiagram
     _by = slack-gateway
     content.slack.member = dana
     content.slack.user = U07DANA
+    content.slack.question …
   }
   LinkRight --> Row : gate 1
   GatewayTicket --> Row : gate 2
 ```
+
+**What a decision contains.** An event id can be used again, so a decision names its question fully:
+
+| Field of `post.decision` | Meaning |
+|---|---|
+| `reply_to`, `content.slack.question` | the event id of the question |
+| `content.slack.position` | the position of the question in the channel. A yes for one row is never a yes for a different row. |
+| `content.slack.question_kind` | the kind of the question, for example `post.ask_merge`. It replaces `needs`. |
+| `to` | the session that asked |
+| `content.slack.decision` | `approved`, `refused`, or the name of the choice |
+| `content.slack.member`, `content.slack.user` | the person who clicked |
+
+parley accepts the decision only when all of these agree with the question that the session asked.
+
+**What parley shows for a message.** Each rule needs the stamp `_by` of the gateway, and no `_act`:
+
+| Row | parley shows |
+|---|---|
+| `post.instruct` with `content.slack.member` | verified member, may instruct |
+| `post.comment` with `content.slack.member` and `content.slack.address` | verified member, may talk |
+| `post.comment` without `content.slack.member` | no mark: the person is not connected, or has no right |
+
+The gateway writes `content.slack.member` only when the person had the right at the time of the message.
 
 **Settings**
 
@@ -202,6 +226,7 @@ flowchart TB
 - **statefs trusts gate 1.** The stamp `_by` proves that the gateway wrote the row. The name of the person is in the content, from the gateway. Section 8 improves this.
 - **No way around gate 1.** An agent with its own ticket cannot write `post.decision` or `post.instruct` when the channel has them by grant only.
 - **Keep the check on `_by` in parley.** A channel with no kind rules does not refuse a false decision. So parley accepts `post.decision` and `post.instruct` only from the gateway seat.
+- **Seats, not sessions.** Agents that share one account share its kinds. A grant for `post.ask_merge` gives it to each of them. The decision is still safe, because the gateway has its own account. The Slack page must not say that a limit applies to one agent when more agents use the account.
 - **The two gates have different delays.** A right on the plugin page counts at once. A kind of the gateway seat can take up to 5 minutes.
 
 ## 8. Later: the person writes with their own identity
@@ -242,13 +267,15 @@ statefs has a part of this already. An application can act as an identity (`act_
 
 ## 9. Order of work
 
-1. statefs: RFC-0035.
-2. parley: the new kinds, and the check on `_by`.
-3. Gateway: the translation in section 3.
-4. home: the Slack plugin page in sections 5 and 6.
-5. An admin turns on the kind rules of a channel.
+The gateway and parley are not updated at the same moment. A parley from before this change does not show a kind that it does not know. So each side first reads both forms, and writes the new form only after the other side can read it:
 
-There is no old form to keep. The tag `approve`, `content.needs` and `slack.right` go away in the same step.
+1. statefs: RFC-0035.
+2. Gateway: it reads the new questions (`post.ask_…`) and the old ones. It still writes the old answers.
+3. parley: it reads both forms, and writes the new questions. This is release 0.5.0.
+4. Gateway: it writes `post.instruct` and `post.decision`.
+5. home: the Slack plugin page in sections 5 and 6.
+6. An admin turns on the kind rules of a channel.
+7. The old form goes away: the tag `approve`, `content.needs` and `content.slack.right`.
 
 ## 10. Tests
 
@@ -257,6 +284,8 @@ There is no old form to keep. The tag `approve`, `content.needs` and `slack.righ
 - Dana has Merge, but the gateway seat has no `post.decision`: no row, no new try, and a private note.
 - An agent writes `post.decision` or `post.instruct` with its own ticket: refused by statefs on a channel with rules, and ignored by parley on a channel without rules.
 - An unknown `post.ask_…` kind: no buttons.
+- A decision with the right id and a different position, kind or session: parley refuses it.
+- A new parley with an old gateway, and an old question with a new gateway: both work until step 7 of section 9.
 - A channel with no kind rules, and Dana has Merge: the decision is stored. The same when the gateway seat has kinds in its grant.
 - The setup screen: the sentence "Result" agrees with the choices, and the note about kind rules agrees with the channel.
 - A person who is not technical reads the screen, and can say what Dana and Sam can do.
