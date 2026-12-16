@@ -101,11 +101,14 @@ func decisionPost(q Post, d Decision, handle, member string) Post {
 	if name := CleanHandle(handle); name != "" {
 		info["name"] = name
 	}
-	if needs, _ := ApprovalNeeds(q); needs != "" {
+	kind := kindAnswer
+	if IsAskKind(q.Kind) {
+		kind, info[keyQuestionKind] = kindDecision, q.Kind
+	} else if needs, _ := ApprovalNeeds(q); needs != "" {
 		info[keyNeeds] = needs // the permission that the question needed
 	}
 	return Post{
-		EventID: DecisionID(q.EventID, time.UnixMilli(q.TSMs)), Kind: "post.answer", Role: "user", Source: SourceBridge,
+		EventID: DecisionID(q.EventID, time.UnixMilli(q.TSMs)), Kind: kind, Role: "user", Source: SourceBridge,
 		Participant: SlackParticipant(handle, who), Identity: "slack:" + who,
 		Tags: []string{TagBridge, TagSlack, TagExternal, TagApprove}, TSMs: d.At.UnixMilli(),
 		Text: decisionWord(d.Decided) + " in Slack by " + member + ".", Position: -1,
@@ -190,7 +193,15 @@ func (i *Inbound) Decide(ctx context.Context, d Decision) error {
 		w = deciding{click: d, question: q, member: member, answer: decisionPost(q, d, handle, member)}
 		i.setDeciding(l.ConversationID, d.Question, w)
 	}
-	if _, err := i.conv.Append(ctx, l.ConversationID, []Post{w.answer}); err != nil {
+	_, err := i.conv.Append(ctx, l.ConversationID, []Post{w.answer})
+	if errors.Is(err, ErrKindNotAllowed) {
+		// Nothing is stored, and a new try gets the same answer. The question
+		// keeps its buttons: an admin can allow the kind, and then a click
+		// counts.
+		i.setDeciding(l.ConversationID, d.Question, deciding{})
+		return refuse(noteKindNotAllowed)
+	}
+	if err != nil {
 		return fmt.Errorf("append to %s: %w", l.Conversation, err)
 	}
 	i.setDeciding(l.ConversationID, d.Question, deciding{})

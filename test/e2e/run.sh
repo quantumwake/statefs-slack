@@ -499,11 +499,16 @@ step_logs() {
   mkdir -p "$dir"
   kubectl get pods -A -o wide > "$dir/pods.txt" 2>&1 || true
   kubectl get events -A --sort-by=.lastTimestamp > "$dir/events.txt" 2>&1 || true
-  for ns in "$NS" "$FAKE_NS" ingress-nginx; do
+  for ns in "$NS" "$FAKE_NS" ingress-nginx default; do
     for pod in $(kubectl -n "$ns" get pods -o name 2>/dev/null); do
       kubectl -n "$ns" logs "$pod" --all-containers --prefix --tail=2000 > "$dir/$ns-${pod#pod/}.log" 2>&1 || true
     done
   done
+  # statefs's S3 stand-in sometimes never gets ready: what its bucket loop does, and what the store says to it.
+  { kubectl -n default exec deploy/s3 -c mkbucket -- ps -o pid,etime,args
+    kubectl -n default exec deploy/s3 -c mkbucket -- sh -c 'echo s3.bucket.list | timeout 20 weed shell -master=localhost:9333'
+    kubectl -n default logs group-a-0 --previous --tail=50
+  } > "$dir/s3-stand-in.txt" 2>&1 || true
   helm -n "$NS" status "$RELEASE" > "$dir/helm-status.txt" 2>&1 || true
 }
 

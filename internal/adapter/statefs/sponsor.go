@@ -69,3 +69,14 @@ func ticketRefusal(verb string, body []byte) error {
 func isSponsor(err error) bool {
 	return errors.Is(err, core.ErrSponsorInactive) || errors.Is(err, core.ErrBridgeRemoved)
 }
+
+// kindRefusal maps the member's 403 for a kind that the rules of the
+// namespace refuse (statefs RFC-0035) to core.ErrKindNotAllowed. Any other
+// error is answered as it is. The client reports it as text, as in Refusal.
+func kindRefusal(err error) error {
+	text := err.Error()
+	if !strings.Contains(text, "HTTP 403") || !strings.Contains(text, `"code":"kind_not_allowed"`) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", core.ErrKindNotAllowed, err)
+}

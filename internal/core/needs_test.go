@@ -19,7 +19,7 @@ func (r approveRig) needsAsk(t *testing.T, id string, needs any) core.Decision {
 
 func (r approveRig) answerRows() (out []core.Post) {
 	for _, p := range r.rows() {
-		if p.Kind == "post.answer" {
+		if p.Kind == "post.answer" || p.Kind == "post.decision" {
 			out = append(out, p)
 		}
 	}
@@ -268,17 +268,18 @@ func TestCheckBridgePostNeeds(t *testing.T) {
 		post core.Post
 		ok   bool
 	}{
-		"merge":       {decision(func(map[string]any) {}), true},
-		"release":     {decision(func(i map[string]any) { i["needs"] = "release" }), true},
-		"delete":      {decision(func(i map[string]any) { i["needs"] = "delete" }), true},
-		"no needs":    {decision(func(i map[string]any) { delete(i, "needs") }), true},
-		"unknown":     {decision(func(i map[string]any) { i["needs"] = "approve" }), false},
-		"capital":     {decision(func(i map[string]any) { i["needs"] = "Merge" }), false},
-		"empty":       {decision(func(i map[string]any) { i["needs"] = "" }), false},
-		"a list":      {decision(func(i map[string]any) { i["needs"] = []any{"merge"} }), false},
-		"nil":         {decision(func(i map[string]any) { i["needs"] = nil }), false},
-		"a comment":   {core.Post{Kind: "post.comment", Participant: "slack:dana", Tags: []string{core.TagBridge, core.TagSlack}, To: sessP, Content: map[string]any{"slack": map[string]any{"member": "dana", "needs": "merge"}}}, false},
-		"no decision": {core.Post{Kind: "post.answer", Participant: "slack:dana", Tags: []string{core.TagBridge, core.TagSlack}, To: sessP, ReplyTo: question1, Content: map[string]any{"slack": map[string]any{"member": "dana", "needs": "merge", "question": question1}}}, false},
+		"merge":           {decision(func(map[string]any) {}), true},
+		"release":         {decision(func(i map[string]any) { i["needs"] = "release" }), true},
+		"delete":          {decision(func(i map[string]any) { i["needs"] = "delete" }), true},
+		"no needs":        {decision(func(i map[string]any) { delete(i, "needs") }), true},
+		"unknown":         {decision(func(i map[string]any) { i["needs"] = "approve" }), false},
+		"capital":         {decision(func(i map[string]any) { i["needs"] = "Merge" }), false},
+		"empty":           {decision(func(i map[string]any) { i["needs"] = "" }), false},
+		"a list":          {decision(func(i map[string]any) { i["needs"] = []any{"merge"} }), false},
+		"nil":             {decision(func(i map[string]any) { i["needs"] = nil }), false},
+		"a comment":       {core.Post{Kind: "post.comment", Participant: "slack:dana", Tags: []string{core.TagBridge, core.TagSlack}, To: sessP, Content: map[string]any{"slack": map[string]any{"member": "dana", "needs": "merge"}}}, false},
+		"a post.decision": {core.Post{Kind: "post.decision", Participant: "slack:dana", Tags: []string{core.TagBridge, core.TagSlack}, To: sessP, ReplyTo: question1, Content: map[string]any{"slack": map[string]any{"member": "dana", "decision": "approved", "question": question1, "position": int64(3), "question_kind": "post.ask_merge", "needs": "merge"}}}, false},
+		"no decision":     {core.Post{Kind: "post.answer", Participant: "slack:dana", Tags: []string{core.TagBridge, core.TagSlack}, To: sessP, ReplyTo: question1, Content: map[string]any{"slack": map[string]any{"member": "dana", "needs": "merge", "question": question1}}}, false},
 	} {
 		if err := core.CheckBridgePost(c.post); (err == nil) != c.ok {
 			t.Errorf("%s: %v", name, err)

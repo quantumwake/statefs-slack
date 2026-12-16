@@ -26,12 +26,12 @@ jobs:
       KIND_VERSION: v0.27.0
       HELM_VERSION: v3.19.0
       KUBECTL_VERSION: v1.32.3
-      # statefs main at the commit the e2e was first proven on. v0.7.1 is
-      # older: fe3f2c1 has 3,000 more lines in 38 files.
-      STATEFS_REF: fe3f2c1a13a1fad61ca17fd6571e01f9a0721d07
+      # statefs main with the kind rules of a namespace (statefs RFC-0035,
+      # pull request 11), which talk needs. v0.7.1 does not have them.
+      STATEFS_REF: ce5ce0f187b4ed0f04b21a5edb7a95b49e0b4249
       STATEFS_DIR: ${{ github.workspace }}/statefs
-      # parley main with the kinds post.ask_… (parley pull request 12).
-      PARLEY_REF: bf9941fb885bf117e7988e2abf9c389a342db78b
+      # parley v0.5.0: it asks with post.ask_… and reads post.decision.
+      PARLEY_REF: bce64a0742a52e93436fd3d33f1e830d54e89530
       SS_E2E_LOGS: ${{ github.workspace }}/e2e-logs
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2

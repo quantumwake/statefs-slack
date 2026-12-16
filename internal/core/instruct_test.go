@@ -24,8 +24,9 @@ func (r *talkRig) set(t *testing.T, perm, mode string, at time.Time, people ...c
 func wantRight(t *testing.T, why string, p core.Post, right string) {
 	t.Helper()
 	got, has := slackInfo(p)["right"]
-	if p.To != sessP || !has || got != right {
-		t.Fatalf("%s: want an address with the right %q, got to=%q right=%v (%+v)", why, right, p.To, got, slackInfo(p))
+	kind := map[string]string{core.RightTalk: "post.comment", core.RightInstruct: "post.instruct"}[right]
+	if p.To != sessP || !has || got != right || p.Kind != kind {
+		t.Fatalf("%s: want an address with the right %q, got a %s to=%q right=%v (%+v)", why, right, p.Kind, p.To, got, slackInfo(p))
 	}
 }
 
@@ -256,7 +257,7 @@ func TestRightsOf(t *testing.T) {
 func TestCheckBridgePostRight(t *testing.T) {
 	post := func(change func(p *core.Post)) core.Post {
 		p := core.Post{
-			Kind: "post.comment", Participant: "slack:dana", Tags: []string{core.TagBridge, core.TagSlack}, To: sessP,
+			Kind: "post.instruct", Participant: "slack:dana", Tags: []string{core.TagBridge, core.TagSlack}, To: sessP,
 			Content: map[string]any{"slack": map[string]any{"member": "dana", "address": core.AddressThread, "right": core.RightInstruct}},
 		}
 		change(&p)
@@ -267,17 +268,20 @@ func TestCheckBridgePostRight(t *testing.T) {
 		change func(p *core.Post)
 		ok     bool
 	}{
-		"instruct":         {func(p *core.Post) {}, true},
-		"talk":             {func(p *core.Post) { info(p)["right"] = core.RightTalk }, true},
-		"no right":         {func(p *core.Post) { delete(info(p), "right") }, true},
-		"another word":     {func(p *core.Post) { info(p)["right"] = "merge" }, false},
-		"empty":            {func(p *core.Post) { info(p)["right"] = "" }, false},
-		"upper case":       {func(p *core.Post) { info(p)["right"] = "Instruct" }, false},
-		"not a string":     {func(p *core.Post) { info(p)["right"] = true }, false},
-		"no member":        {func(p *core.Post) { delete(info(p), "member") }, false},
-		"not addressed":    {func(p *core.Post) { p.To = "" }, false},
-		"reply_to, not to": {func(p *core.Post) { p.To, p.ReplyTo = "", "01J6AAAAAAAAAAAAAAAAAAAA10" }, false},
-		"a post.status":    {func(p *core.Post) { p.Kind = "post.status" }, false},
+		"instruct":                      {func(p *core.Post) {}, true},
+		"talk":                          {func(p *core.Post) { p.Kind, info(p)["right"] = "post.comment", core.RightTalk }, true},
+		"no right":                      {func(p *core.Post) { p.Kind = "post.comment"; delete(info(p), "right") }, true},
+		"instruct on a comment":         {func(p *core.Post) { p.Kind = "post.comment" }, false},
+		"a post.instruct with talk":     {func(p *core.Post) { info(p)["right"] = core.RightTalk }, false},
+		"a post.instruct with no right": {func(p *core.Post) { delete(info(p), "right") }, false},
+		"another word":                  {func(p *core.Post) { info(p)["right"] = "merge" }, false},
+		"empty":                         {func(p *core.Post) { info(p)["right"] = "" }, false},
+		"upper case":                    {func(p *core.Post) { info(p)["right"] = "Instruct" }, false},
+		"not a string":                  {func(p *core.Post) { info(p)["right"] = true }, false},
+		"no member":                     {func(p *core.Post) { delete(info(p), "member") }, false},
+		"not addressed":                 {func(p *core.Post) { p.To = "" }, false},
+		"reply_to, not to":              {func(p *core.Post) { p.To, p.ReplyTo = "", "01J6AAAAAAAAAAAAAAAAAAAA10" }, false},
+		"a post.status":                 {func(p *core.Post) { p.Kind = "post.status" }, false},
 		"a decision": {func(p *core.Post) {
 			p.Kind, p.ReplyTo = "post.answer", question1
 			info(p)["decision"] = "approved"
@@ -297,7 +301,7 @@ func TestCheckBridgePostRight(t *testing.T) {
 			info(p)["position"] = int64(3)
 			delete(info(p), "right")
 		}, true},
-		"an unaddressed post": {func(p *core.Post) { p.To = ""; delete(info(p), "right") }, true},
+		"an unaddressed post": {func(p *core.Post) { p.Kind, p.To = "post.comment", ""; delete(info(p), "right") }, true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			err := core.CheckBridgePost(post(c.change))

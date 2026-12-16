@@ -25,6 +25,10 @@ var (
 	ErrRejected = errors.New("message rejected")
 	// ErrBadPost: a post the bridge must never write (S4). See CheckBridgePost.
 	ErrBadPost = errors.New("a post the bridge must not write")
+	// ErrKindNotAllowed: the conversation has kind rules, and they do not let
+	// the bridge write a post of this kind. Nothing was stored, and a new try
+	// gets the same answer until an admin changes the rules.
+	ErrKindNotAllowed = errors.New("the conversation does not allow this kind of post")
 )
 
 // The reasons Links refuses a link (SPEC §4.1).

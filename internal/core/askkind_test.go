@@ -7,8 +7,8 @@ import (
 	"github.com/quantumwake/statefs-slack/internal/core"
 )
 
-// SPEC-0008 §3 and §9 step 2: the gateway reads a question whose kind says
-// what it asks for, and answers it in the old form.
+// SPEC-0008 §3 and §9 step 4: the gateway reads a question whose kind says
+// what it asks for, and answers it with a post.decision that names that kind.
 
 // askKind makes an agent ask with a post.ask_… kind, and no tag approve.
 func (r approveRig) askKind(t *testing.T, kind string, content map[string]any) core.Decision {
@@ -17,11 +17,11 @@ func (r approveRig) askKind(t *testing.T, kind string, content map[string]any) c
 }
 
 func TestTheKindOfAQuestionSaysWhichPermissionItNeeds(t *testing.T) {
-	for kind, c := range map[string]struct{ perm, needs, line string }{
-		"post.ask_approval": {"", "", "question"},
-		"post.ask_merge":    {core.PermMerge, "merge", "Needs: Merge · question"},
-		"post.ask_release":  {core.PermRelease, "release", "Needs: Release · question"},
-		"post.ask_delete":   {core.PermDelete, "delete", "Needs: Delete · question"},
+	for kind, c := range map[string]struct{ perm, line string }{
+		"post.ask_approval": {"", "question"},
+		"post.ask_merge":    {core.PermMerge, "Needs: Merge · question"},
+		"post.ask_release":  {core.PermRelease, "Needs: Release · question"},
+		"post.ask_delete":   {core.PermDelete, "Needs: Delete · question"},
 	} {
 		t.Run(kind, func(t *testing.T) {
 			r := newApproveRig(t)
@@ -46,8 +46,8 @@ func TestTheKindOfAQuestionSaysWhichPermissionItNeeds(t *testing.T) {
 				t.Fatalf("%d answers", len(got))
 			}
 			info := got[0].Content["slack"].(map[string]any)
-			needs, has := info["needs"].(string)
-			if info["decision"] != core.DecisionApproved || needs != c.needs || has != (c.needs != "") {
+			_, needs := info["needs"]
+			if got[0].Kind != "post.decision" || info["question_kind"] != kind || info["decision"] != core.DecisionApproved || needs {
 				t.Errorf("the answer: %+v", info)
 			}
 		})
