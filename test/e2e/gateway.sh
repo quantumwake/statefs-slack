@@ -102,7 +102,8 @@
 #               its question has two buttons, a click counts only for a
 #               person with Approve, and it becomes one answer to that
 #               agent with the gateway's writer stamp. The worker reads the
-#               members with the gateway's own seat
+#               members with the gateway's own seat. A post.ask_merge
+#               (SPEC-0008) needs Merge, and an unknown ask has no buttons
 #   oauth-mirror  v1's mirroring for the org that Add to Slack installed, out
 #               and in (in is through HTTPS events); then Slack sends
 #               app_uninstalled over HTTPS: the org is marked disconnected
@@ -1196,6 +1197,29 @@ step_talk() {
   wait_until 60 "the message without its buttons" closed
   [ "$(psql "SELECT count(*) FROM inbox")" = 0 ] || fail "a click is still in the inbox"
   echo "PASS talk approve: the question has two buttons; a forged, stale or unsigned click is 401; a person with Talk only and a person who is not connected are refused; the click of a person with Approve is one answer to agent one, with the gateway's own stamp"
+
+  # the new form (SPEC-0008): the kind of the question says that it needs Merge, with no tag and no needs
+  agent_row "$E" "$E_GEN" "$(eid 54)" "one-$RUN" "$s1" "merge the new form $RUN" post.ask_merge
+  ask_of() { slack_get oauthco "/control/messages?channel=$E_CH_GEN" | jq -r '[.messages[] | select((.text // "") | contains("merge the new form '"$RUN"'"))][0].ts // ""'; }
+  has_ask() { [ -n "$(ask_of)" ]; }
+  wait_until 60 "the post.ask_merge in Slack" has_ask
+  q_ts=$(ask_of) # click uses it
+  [ "$(posted_q oauthco '[.[] | select(.ts == "'"$q_ts"'")][0].blocks | tostring | contains("Needs: Merge") and contains("\"actions\"")')" = true ] || fail "the post.ask_merge does not say what it needs, or has no buttons"
+  out=$(click "$E_USER" Approve); [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "a click was answered $(jq -c . <<<"$out")"
+  wait_until 60 "the refusal for a person with Approve and no Merge" told_no "$E_USER" "needs Merge"
+  ask_answers() { rows_q "$E" "$E_GEN" '[.[] | select((.reply_to // "") == "'"$(eid 54)"'")]'; }
+  [ "$(ask_answers | jq length)" = 0 ] || fail "Approve alone answered a post.ask_merge: $(ask_answers)"
+  gw "$te" PUT "$perms" "$(jq -nc --arg u "$E_USER" --arg m "$member" '{mode:"selected",users:[{slack_user:$u,member:$m}]} | {instruct:., merge:.}')"
+  expect 200 "give Instruct and Merge"
+  out=$(click "$E_USER" Approve); [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "a click was answered $(jq -c . <<<"$out")"
+  ask_answered() { [ "$(ask_answers | jq length)" = 1 ]; }
+  wait_until 60 "the answer to the post.ask_merge" ask_answered
+  [ "$(rows_q "$E" "$E_GEN" '[.[] | select((.reply_to // "") == "'"$(eid 54)"'")][0] | [.kind, .to, ._by, (c|.slack.decision), (c|.slack.needs)] | join(",")')" = "post.answer,$s1,$(bridge "$E"),approved,merge" ] || fail "the answer to the post.ask_merge is wrong: $(ask_answers)"
+  # an ask that the gateway does not know is shown, and nobody can answer it
+  agent_row "$E" "$E_GEN" "$(eid 55)" "one-$RUN" "$s1" "deploy it $RUN" post.ask_deploy
+  no_buttons() { [ "$(posted_q oauthco '[.[] | select((.text // "") | contains("deploy it '"$RUN"'"))][0].blocks | tostring | contains("No buttons") and (contains("\"actions\"") | not)')" = true ]; }
+  wait_until 60 "the unknown ask with no buttons" no_buttons
+  echo "PASS talk ask kinds: a post.ask_merge shows that it needs Merge; a person with Approve only is refused; a person with Instruct and Merge answers it, and the answer names merge; an unknown ask has no buttons"
 
   # the admin ends it
   gw "$te" DELETE "/v1/slack/people/$E_USER"; expect 204 "remove the connection"
