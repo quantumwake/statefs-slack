@@ -30,6 +30,8 @@ jobs:
       # older: fe3f2c1 has 3,000 more lines in 38 files.
       STATEFS_REF: fe3f2c1a13a1fad61ca17fd6571e01f9a0721d07
       STATEFS_DIR: ${{ github.workspace }}/statefs
+      # parley main with the kinds post.ask_… (parley pull request 12).
+      PARLEY_REF: bf9941fb885bf117e7988e2abf9c389a342db78b
       SS_E2E_LOGS: ${{ github.workspace }}/e2e-logs
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -42,6 +44,18 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+      # The true parley, for the part of the talk step that asks and checks.
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          repository: quantumwake/parley
+          ref: ${{ env.PARLEY_REF }}
+          path: parley-src
+      - name: Build parley
+        run: |
+          mv parley-src "$RUNNER_TEMP/parley-src"  # not in the build folder of the gateway's image
+          cd "$RUNNER_TEMP/parley-src" && CGO_ENABLED=0 go build -mod=vendor -o "$RUNNER_TEMP/parley" ./cmd/parley
+          echo "PARLEY_BIN=$RUNNER_TEMP/parley" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/parley" version
       # statefs's make install checks its demo with its Python client.
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
         with:
