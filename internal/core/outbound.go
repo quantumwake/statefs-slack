@@ -74,7 +74,11 @@ func (o *Outbound) wants(l Link, kind string) bool {
 	if len(k) == 0 {
 		k = TalkKinds
 	}
-	return slices.Contains(k, "all") || slices.Contains(k, kind)
+	if slices.Contains(k, "all") || slices.Contains(k, kind) {
+		return true
+	}
+	// A link that takes questions takes each form of them.
+	return IsAskKind(kind) && slices.Contains(k, kindQuestion)
 }
 
 // Pump does one pass for the link: it reads the conversation from the

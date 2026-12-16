@@ -28,9 +28,11 @@ const (
 const questionTTL = 24 * time.Hour
 
 // IsApprovalQuestion tells if a post asks for an approval that can be
-// answered with a button: the answer goes to the session that asked.
+// answered with a button: the answer goes to the session that asked. It is
+// a post.question with the tag approve, or a post.ask_… (SPEC-0008 §3).
 func IsApprovalQuestion(p Post) bool {
-	return p.Kind == "post.question" && p.HasTag(TagApprove) && IsSessionID(p.Session)
+	asks := IsAskKind(p.Kind) || (p.Kind == kindQuestion && p.HasTag(TagApprove))
+	return asks && IsSessionID(p.Session)
 }
 
 // Decision is a click on Approve or Refuse.

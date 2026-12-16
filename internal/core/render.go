@@ -34,8 +34,9 @@ var TalkKinds = []string{
 	"post.question", "post.answer", "post.comment", "post.report", "post.artifact", "post.status",
 }
 
-// IsPostKind tells if kind is the kind of a post.
-func IsPostKind(kind string) bool { return postKinds[kind] }
+// IsPostKind tells if kind is the kind of a post. An ask kind is one, also
+// when this version does not know it: the person must see that an agent asks.
+func IsPostKind(kind string) bool { return postKinds[kind] || IsAskKind(kind) }
 
 // Limits of the Slack messages (SPEC §4.2).
 const (
@@ -350,6 +351,9 @@ func clientText(s string) string {
 // the outcome of a work post, and who the post is for.
 func contextLine(p Post) string {
 	line := clientText(strings.TrimPrefix(p.Kind, "post."))
+	if _, known := askKinds[p.Kind]; known {
+		line = "question" // the needs line says what it asks for
+	}
 	for _, key := range []string{"stage", "outcome"} {
 		if v, ok := p.Content[key].(string); ok && v != "" {
 			line += ": " + clientText(v)
