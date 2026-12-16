@@ -148,7 +148,7 @@ classDiagram
 |---|---|
 | `reply_to`, `content.slack.question` | the event id of the question |
 | `content.slack.position` | the position of the question in the channel. A yes for one row is never a yes for a different row. |
-| `content.slack.question_kind` | the kind of the question, for example `post.ask_merge`. It replaces `needs`. |
+| `content.slack.question_kind` | the kind of the question, for example `post.ask_merge`. It replaces `needs`. The answer to an old question (`post.question`) has `needs` too, because that kind does not name the permission. |
 | `to` | the session that asked |
 | `content.slack.decision` | `approved`, `refused`, or `chosen` |
 | `content.slack.choice` | the id of the choice, only with `chosen`. It is a separate field because an agent writes the choices, and a choice can have the id `approved`. |
