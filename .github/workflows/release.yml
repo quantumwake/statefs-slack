@@ -10,14 +10,18 @@ name: release
 #   tag   a pull request set a new version in both charts (the way to make
 #         a minor or a major version): this workflow tags that commit.
 #
-# Then it tests the tagged commit, pushes the image for linux/amd64 and
-# linux/arm64 to the GitHub container registry, and writes a GitHub release
-# with the notes of the merged pull requests:
+# The order: plan, test, then publish (the commit and the tag), then the
+# image for linux/amd64 and linux/arm64, then a GitHub release with the
+# notes of the merged pull requests:
 #
 #   ghcr.io/quantumwake/statefs-slack:<version>   the version without the v
 #
-# A v* tag pushed by hand still releases that tag, as before. A tag that
-# this workflow pushes does not start it again: GitHub starts no workflow
+# A red test publishes nothing. When the image or the notes fail after
+# publish, use "Re-run failed jobs" on this run: a new run would find the
+# commit released and do nothing.
+#
+# A v* tag pushed by hand still releases that tag, as before. A tag or a
+# commit that this workflow pushes starts no workflow: GitHub starts none
 # for a push made with the workflow's own token. This workflow deploys
 # nothing.
 on:
@@ -31,9 +35,15 @@ on:
 permissions:
   contents: read
 
-# One release at a time, and none is cancelled half way.
+# One release at a time, and none is cancelled half way. A run that can
+# release nothing (an e2e that failed or was cancelled) gets a group of its
+# own, so that it cannot push out a release that waits in the queue.
 concurrency:
-  group: release
+  group: >-
+    ${{ (github.event_name == 'push' ||
+         (github.event.workflow_run.conclusion == 'success' &&
+          github.event.workflow_run.event == 'push'))
+        && 'release' || format('release-noop-{0}', github.run_id) }}
   cancel-in-progress: false
 
 jobs:
@@ -45,10 +55,12 @@ jobs:
       (github.event.workflow_run.conclusion == 'success' &&
        github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
-    permissions: { contents: write, actions: read }
+    timeout-minutes: 45
+    permissions: { contents: read, actions: read }
     outputs:
-      version: ${{ steps.publish.outputs.version }}
-      ref: ${{ steps.publish.outputs.ref }}
+      action: ${{ steps.plan.outputs.action }}
+      version: ${{ steps.plan.outputs.version }}
+      sha: ${{ steps.plan.outputs.sha }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with: { fetch-depth: 0 }
@@ -60,78 +72,24 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$GITHUB_EVENT_NAME" = push ]; then
-            printf 'action=manual\nversion=%s\n' "${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
+            printf 'action=manual\nversion=%s\nsha=%s\n' "${GITHUB_REF_NAME#v}" "$GITHUB_SHA" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          # e2e passed on $SHA; ci must have passed on it too.
-          ci=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push&branch=main" \
-                 --jq '.workflow_runs[0].conclusion // "none"')
+          # e2e passed on $SHA; ci must have passed on it too. ci is the
+          # shorter run, but wait for it when it is still going.
+          runs="repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?head_sha=$SHA&event=push&branch=main"
+          id=$(gh api "$runs" --jq '.workflow_runs[0].id // empty')
+          if [ -n "$id" ] && [ "$(gh run view "$id" --json status --jq .status)" != completed ]; then
+            gh run watch "$id" --interval 30 >/dev/null || true
+          fi
+          ci=$([ -n "$id" ] && gh run view "$id" --json conclusion --jq '.conclusion // "none"' || echo none)
           if [ "$ci" != success ]; then
             echo "::notice::no release: ci on $SHA is '$ci'"
             echo "action=none" >> "$GITHUB_OUTPUT"
             exit 0
           fi
-          scripts/release-plan.sh "$SHA" | tee -a "$GITHUB_OUTPUT"
-      - name: tag
-        id: publish
-        env:
-          ACTION: ${{ steps.plan.outputs.action }}
-          VERSION: ${{ steps.plan.outputs.version }}
-          SHA: ${{ github.event.workflow_run.head_sha }}
-        run: |
-          set -euo pipefail
-          case "$ACTION" in
-          none)
-            exit 0 ;;
-          manual)
-            ref=$GITHUB_SHA ;;
-          tag)
-            ref=$SHA
-            git tag "v$VERSION" "$ref"
-            git push origin "v$VERSION" ;;
-          bump)
-            # The commit goes on top of main. When main has more than badge
-            # commits after $SHA, the e2e of that newer commit releases it.
-            git fetch -q origin main
-            extra=$(git diff --name-only "$SHA" origin/main | grep -v '^badges/' || true)
-            if [ -n "$extra" ]; then
-              echo "::notice::no release: main moved past $SHA; the e2e of the newer commit releases it"
-              exit 0
-            fi
-            git checkout -q origin/main
-            for c in deploy/chart deploy/gateway-chart; do
-              sed -i -E "s/^version: .*/version: $VERSION/; s/^appVersion: .*/appVersion: \"$VERSION\"/" "$c/Chart.yaml"
-            done
-            git config user.name  "github-actions[bot]"
-            git config user.email "github-actions[bot]@users.noreply.github.com"
-            git commit -qam "release: $VERSION (both charts) [skip ci]"
-            git tag "v$VERSION"
-            # Both or neither: a tag without its commit on main helps nobody.
-            git push --atomic origin HEAD:main "v$VERSION"
-            ref=$(git rev-parse HEAD) ;;
-          *)
-            echo "unknown action '$ACTION'" >&2; exit 1 ;;
-          esac
-          printf 'version=%s\nref=%s\n' "$VERSION" "$ref" >> "$GITHUB_OUTPUT"
-          echo "### release v$VERSION from ${ref::7} ($ACTION)" >> "$GITHUB_STEP_SUMMARY"
-
-  # The charts' appVersion is the image tag they pull by default, so a
-  # release that does not match both fails here, before anything is
-  # published.
-  version:
-    needs: plan
-    if: needs.plan.outputs.version != ''
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with: { ref: '${{ needs.plan.outputs.ref }}' }
-      - env: { WANT: '${{ needs.plan.outputs.version }}' }
-        run: |
-          set -eu
-          for c in deploy/chart deploy/gateway-chart; do
-            got=$(awk -F'"' '/^appVersion:/ {print $2}' "$c/Chart.yaml")
-            [ "$got" = "$WANT" ] || { echo "$c/Chart.yaml appVersion is $got, the release is $WANT"; exit 1; }
-          done
+          plan=$(scripts/release-plan.sh "$SHA")
+          printf '%s\nsha=%s\n' "$plan" "$SHA" | tee -a "$GITHUB_OUTPUT"
 
   # The tests gate everything below: a red run publishes nothing.
   test:
@@ -140,7 +98,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with: { ref: '${{ needs.plan.outputs.ref }}' }
+        with: { ref: '${{ needs.plan.outputs.sha }}' }
       - uses: actions/setup-go@d35c59abb061a4a6fb18e82ac0862c26744d6ab5 # v5.5.0
         with: { go-version-file: go.mod }
       - run: make fmt
@@ -149,13 +107,78 @@ jobs:
       - run: make cover
       - run: make license-check
 
+  # The commit and the tag. The charts' version and appVersion must both be
+  # the release (appVersion is the image tag they pull by default), or
+  # nothing is pushed.
+  publish:
+    needs: [plan, test]
+    runs-on: ubuntu-latest
+    permissions: { contents: write }
+    outputs:
+      ref: ${{ steps.publish.outputs.ref }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with: { fetch-depth: 0 }
+      - id: publish
+        env:
+          ACTION: ${{ needs.plan.outputs.action }}
+          VERSION: ${{ needs.plan.outputs.version }}
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -euo pipefail
+          charts() { # both keys of both charts in the work tree are $VERSION
+            for c in deploy/chart deploy/gateway-chart; do
+              for k in version appVersion; do
+                got=$(awk -v k="$k:" '$1 == k { gsub(/"/, "", $2); print $2; exit }' "$c/Chart.yaml")
+                [ "$got" = "$VERSION" ] || { echo "$c/Chart.yaml $k is '$got', the release is $VERSION" >&2; exit 1; }
+              done
+            done
+          }
+          case "$ACTION" in
+          manual)
+            git checkout -q "$SHA"
+            charts ;;
+          tag)
+            git checkout -q "$SHA"
+            charts
+            git tag "v$VERSION"
+            git push origin "v$VERSION" ;;
+          bump)
+            # The commit goes on top of main. When main has more than badge
+            # commits after $SHA, the e2e of that newer commit releases it.
+            git fetch -q origin main
+            moved=$(git diff --name-only "$SHA" origin/main)
+            extra=$(printf '%s\n' "$moved" | { grep -v '^badges/' || true; } | sed '/^$/d')
+            if [ -n "$extra" ]; then
+              echo "::notice::no release: main moved past $SHA; the e2e of the newer commit releases it"
+              exit 0
+            fi
+            git checkout -q origin/main
+            for c in deploy/chart deploy/gateway-chart; do
+              sed -i -E "s/^version: .*/version: $VERSION/; s/^appVersion: .*/appVersion: \"$VERSION\"/" "$c/Chart.yaml"
+            done
+            charts
+            git config user.name  "github-actions[bot]"
+            git config user.email "github-actions[bot]@users.noreply.github.com"
+            git commit -qam "release: $VERSION (both charts) [skip ci]"
+            git tag "v$VERSION"
+            # Both or neither: a tag without its commit on main helps nobody.
+            git push --atomic origin HEAD:main "v$VERSION" ;;
+          *)
+            echo "unknown action '$ACTION'" >&2; exit 1 ;;
+          esac
+          ref=$(git rev-parse HEAD)
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+          echo "### release v$VERSION from ${ref::7} ($ACTION)" >> "$GITHUB_STEP_SUMMARY"
+
   image:
-    needs: [plan, test, version]
+    needs: [plan, publish]
+    if: needs.publish.outputs.ref != ''
     runs-on: ubuntu-latest
     permissions: { contents: read, packages: write }
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with: { ref: '${{ needs.plan.outputs.ref }}' }
+        with: { ref: '${{ needs.publish.outputs.ref }}' }
       - uses: docker/setup-qemu-action@c7c53464625b32c7a7e944ae62b3e17d2b600130 # v3
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3

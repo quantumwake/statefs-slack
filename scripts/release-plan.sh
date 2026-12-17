@@ -39,7 +39,8 @@ for c in chart gateway-chart; do
 done
 [[ $cur =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "appVersion '$cur' is not x.y.z" >&2; exit 1; }
 
-latest=$(git tag -l 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -1)
+# Release tags only: a hand-pushed v1.0.0-rc1 is not a release to count from.
+latest=$(git tag -l 'v*' | { grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' || true; } | sort -V | tail -1)
 # A second run for the same commit (an e2e run again) finds it released.
 if [ -n "$latest" ] && git merge-base --is-ancestor "$sha" "$latest^{commit}"; then
   out none "" "already in $latest"
@@ -55,12 +56,12 @@ if ! git rev-parse -q --verify "refs/tags/v$cur" >/dev/null; then
   exit 0
 fi
 
-changed=$(git diff --name-only "v$cur" "$sha" | grep -vE "$ignore" || true)
+all=$(git diff --name-only "v$cur" "$sha")
+changed=$(printf '%s\n' "$all" | { grep -vE "$ignore" || true; } | sed '/^$/d')
 if [ -z "$changed" ]; then
   out none "" "nothing since v$cur goes into a release"
   exit 0
 fi
-base=${latest#v}
-newer "$cur" "$base" && base=$cur
-IFS=. read -r major minor patch <<<"$base"
+# v$cur exists, so the newest release tag is v$cur or above it.
+IFS=. read -r major minor patch <<<"${latest#v}"
 out bump "$major.$minor.$((patch + 1))" "$(printf '%s\n' "$changed" | wc -l | tr -d ' ') shipped files changed since v$cur"
