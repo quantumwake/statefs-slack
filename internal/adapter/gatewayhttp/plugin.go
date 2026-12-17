@@ -39,7 +39,8 @@ type Plugin struct {
 	// and OutKindsDefault the ones of a link with an empty list. A question
 	// kind (post.ask_...) is not in them: it follows post.question. A page
 	// offers only these kinds, because the gateway refuses a list with a
-	// kind that it does not know.
+	// kind that it does not know. The default is the one of the worker, which
+	// has no option for it; with an option, this field must follow it.
 	OutKinds        []string `json:"out_kinds"`
 	OutKindsDefault []string `json:"out_kinds_default"`
 	// People and LinkPermissions are "talk to agents" (docs/SPEC-0005,

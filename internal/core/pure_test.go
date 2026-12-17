@@ -154,6 +154,7 @@ func TestRenderThreads(t *testing.T) {
 		{"no pair", core.Post{EventID: "n", ReplyTo: "unknown", Thread: "unknown"}, ""},
 		{"a pair in another channel", core.Post{EventID: "n", ReplyTo: "other"}, ""},
 		{"its own thread", core.Post{EventID: "n", Thread: "n"}, ""},
+		{"a reply to itself", core.Post{EventID: "n", ReplyTo: "n"}, ""},
 		{"none", core.Post{EventID: "n"}, ""},
 	}
 	for _, c := range cases {
@@ -161,6 +162,10 @@ func TestRenderThreads(t *testing.T) {
 		m, _ := core.Render(c.p, link, ps, 100)
 		if m.ThreadTS != c.want {
 			t.Errorf("%s: thread %q, want %q", c.name, m.ThreadTS, c.want)
+		}
+		note := c.want == "" && c.p.ReplyTo != "" && c.p.ReplyTo != c.p.EventID
+		if got := strings.Contains(m.Context, "reply to an earlier post"); got != note {
+			t.Errorf("%s: the context is %q, want the note: %v", c.name, m.Context, note)
 		}
 	}
 }

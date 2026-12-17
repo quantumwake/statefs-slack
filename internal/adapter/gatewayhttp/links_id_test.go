@@ -134,6 +134,16 @@ func TestOtherKindsDoNotRemoveALinkWithAMismatch(t *testing.T) {
 	if links, _ := a.orgs.Links(context.Background(), "ta"); len(links) != 1 {
 		t.Fatalf("the link is gone: %+v", links)
 	}
+	// Another id or another channel is a new link, with no permissions.
+	for _, body := range []string{`{"conversation":"talk","conversation_id":"ns-0002","channel":"C1"}`, `{"conversation":"talk","conversation_id":"ns-0002","channel":"C2"}`} {
+		a.worker(t, "talk", core.LinkRefused, "conversation_mismatch")
+		wantError(t, a.call(t, "POST", "/v1/slack/links", "admin-a", body), 400, "conversation_mismatch")
+		if links, _ := a.orgs.Links(context.Background(), "ta"); len(links) != 0 {
+			t.Fatalf("%s: the refused link was kept: %+v", body, links)
+		}
+		a.worker(t, "talk", core.LinkRunning, "")
+		a.call(t, "POST", "/v1/slack/links", "admin-a", `{"conversation":"talk","conversation_id":"ns-0002","channel":"C1"}`)
+	}
 }
 
 func TestPluginLinkAddSendsTheConversationID(t *testing.T) {

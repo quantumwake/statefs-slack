@@ -111,12 +111,13 @@ func Render(p Post, l Link, pairs PairLookup, maxBytes int) (OutMessage, bool) {
 	return m, true
 }
 
-// noteNoParent is for a reply whose parent has no known message in the
-// channel: the link did not carry it, it is from before the link, its pair is
-// too old, or it was held back (no-slack, a secret). The reply stands alone in
-// the channel, and the reader must know that something came before it. It does
-// not say which: the parent can be a post that must not show.
-const noteNoParent = "reply to a post that is not shown here"
+// noteNoParent is for a reply whose parent has no pair: the link did not carry
+// it, it is from before the link, its pair is too old, or it was held back
+// (no-slack, a secret). The reply stands alone in the channel, and the reader
+// must know that something came before it. It does not say which, nor why it is
+// not here: the parent can be a post that must not show, and an old parent can
+// be further up in the channel.
+const noteNoParent = "reply to an earlier post"
 
 // needsLine says what a question needs, in the words of statefs. A usual
 // question has no line. A needs that statefs does not know is said too: it

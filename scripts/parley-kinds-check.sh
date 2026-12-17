@@ -7,15 +7,14 @@
 # Usage: scripts/parley-kinds-check.sh [<parley's pkg/event/event.go>]
 # With no file it reads the main branch of quantumwake/parley.
 set -euo pipefail
-cd "$(dirname "$0")/.."
-list=internal/core/testdata/parley_post_kinds.txt
+list=$(dirname "$0")/../internal/core/testdata/parley_post_kinds.txt
 src=${1:-}
 if [ -z "$src" ]; then
   src=$(mktemp)
   trap 'rm -f "$src"' EXIT
   curl -fsSL --retry 5 --retry-all-errors -o "$src" https://raw.githubusercontent.com/quantumwake/parley/main/pkg/event/event.go
 fi
-now=$(grep -oE 'Kind = "post\.[a-z_]+"' "$src" | grep -oE 'post\.[a-z_]+' | LC_ALL=C sort -u)
+now=$(grep -oE '"post\.[^"]+"' "$src" | tr -d '"' | LC_ALL=C sort -u)
 [ -n "$now" ] || { echo "no post kinds in $src: did parley move them?" >&2; exit 1; }
 if ! diff <(grep -v '^#' "$list") <(printf '%s\n' "$now"); then
   echo "The post kinds of parley changed (< this repo, > parley). Update $list, then" >&2

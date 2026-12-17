@@ -90,7 +90,7 @@ func TestAReplyToAPostThatIsNotInSlackSaysSo(t *testing.T) {
 		t.Fatal(n, err)
 	}
 	sent := r.slack.Sent()
-	if sent[0].Context != "claim · reply to a post that is not shown here" || sent[0].ThreadTS != "" || !strings.HasPrefix(sent[0].Fallback, sent[0].Context) {
+	if sent[0].Context != "claim · reply to an earlier post" || sent[0].ThreadTS != "" || !strings.HasPrefix(sent[0].Fallback, sent[0].Context) {
 		t.Errorf("the claim: %+v", sent[0])
 	}
 	if strings.Contains(sent[0].Fallback, "HIDDEN") || strings.Contains(sent[0].Fallback, "secret plan") {
