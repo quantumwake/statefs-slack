@@ -190,7 +190,7 @@ The gateway writes `content.slack.member` only when the person had the right at 
 
 The setup of the plugin has the same parts as the two screens in RFC-0035 section 4.7: one sentence, one simple picture, the choices in plain words, and one sentence with the result. An admin who is not technical must understand it without the documentation. The words "gate", "ticket", "seat" and "namespace" are not on the screen.
 
-The gateway sends the texts in the plugin description. home draws them.
+The gateway sends the texts in the plugin description. home draws them. ([SPEC-0009](SPEC-0009-plugin-ui-in-home.md), a draft, moves the texts to home.)
 
 > **Choose what people in Slack can do**
 >
