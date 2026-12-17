@@ -64,8 +64,13 @@ system down to each flow. [docs/SPEC.md](docs/SPEC.md) has the rules.
   before it; a new behavior carries tests for it and for what it refuses.
 - **Run the checks yourself** (`make fmt test cover lint license-check`),
   and say in the pull request what you ran.
-- **Do not change the version.** The maintainers set the chart versions and
-  tag the releases.
+- **Do not change the version** unless a release must be a minor or a
+  major one. A merge to main releases by itself: when ci and e2e pass on
+  main, the release workflow sets both charts to the next patch and tags
+  it (`.github/workflows/release.yml`, `scripts/release-plan.sh`). To make
+  a minor or a major version, set `version` and `appVersion` in both
+  `deploy/chart/Chart.yaml` and `deploy/gateway-chart/Chart.yaml` in the
+  pull request; the workflow then releases that version.
 - **Code style:** return early with guard clauses rather than nesting
   `if`s; give every package a doc comment; write comments that say *why*,
   for a reader with no context. Run `gofmt`.
