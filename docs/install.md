@@ -21,8 +21,8 @@ The bridge of this page mirrors only. It has no list of people: `/statefs` answe
 
 An app made from an older manifest has no private channels, and perhaps no `/statefs`. Do this one time:
 
-1. At <https://api.slack.com/apps>, open the app. **Features → App Manifest**: paste the new manifest, and choose **Save Changes**.
-2. **Settings → Socket Mode**: check that it is still on. The manifest has it off, because Slack does not create an app with it on. Turn it on again if necessary. The app-level token stays the same.
+1. At <https://api.slack.com/apps>, open the app. **Features → App Manifest**: paste the new manifest. **Before you save, change `socket_mode_enabled: false` to `true`** in the text: the file has it off for a new app only, and saving it as it is turns Socket Mode off, so your bridge hears nothing and Slack sends your commands to the address in the file. Choose **Save Changes**.
+2. **Settings → Socket Mode**: check that it is on. The app-level token stays the same.
 3. **Settings → Install App → Reinstall to Workspace → Allow.** When the bot token stays the same, there is nothing to paste again. When Slack shows another one, connect again in home, or change the Secret.
 4. In Slack, type `/statefs connect` (the gateway only).
 

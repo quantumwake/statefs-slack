@@ -21,8 +21,9 @@
 # Mode off sends them to slack-gw.statefs.io, which refuses them, because they
 # do not carry the signature of the statefs app.
 #
-# An app made from an older manifest: App Manifest, paste this file, Save
-# Changes, check that Socket Mode is still on, then Install App -> Reinstall.
+# An app made from an older manifest: App Manifest, paste this file, change
+# socket_mode_enabled below to true (an app that runs must keep it on), Save
+# Changes, then Install App -> Reinstall.
 #
 # features, interactivity, the events and the groups scopes are the same as in
 # deploy/slack-app-manifest-hosted.yaml (a test compares them): a workspace

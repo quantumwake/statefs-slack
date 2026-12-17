@@ -221,17 +221,17 @@ func TestCommands(t *testing.T) {
 func TestSearchAndList(t *testing.T) {
 	w := newDesk(t)
 	w.connected("U3", "dana")
-	got, err := w.desk.Search(bg, acmeAdmin, "talk", " DAN ")
+	got, err := w.search("talk", " DAN ")
 	if err != nil || len(got) != 2 || got[0].ID != "U1" || got[0].Member != "" || got[1].ID != "U3" || got[1].Member != "dana" {
 		t.Fatalf("Search = %+v, %v (no bot, no user who is gone)", got, err)
 	}
 	for q, id := range map[string]string{"fox": "U1", "u2": "U2"} {
-		if got, err := w.desk.Search(bg, acmeAdmin, "talk", q); err != nil || len(got) != 1 || got[0].ID != id {
+		if got, err := w.search("talk", q); err != nil || len(got) != 1 || got[0].ID != id {
 			t.Errorf("Search %s = %+v, %v", q, got, err)
 		}
 	}
 	for _, q := range []string{"", "  ", strings.Repeat("x", 101)} {
-		if _, err := w.desk.Search(bg, acmeAdmin, "talk", q); !errors.Is(err, core.ErrBadInput) {
+		if _, err := w.search("talk", q); !errors.Is(err, core.ErrBadInput) {
 			t.Errorf("Search %q = %v", q, err)
 		}
 	}
@@ -244,7 +244,7 @@ func TestSearchAndList(t *testing.T) {
 	}
 	w.clock.Advance(11 * time.Minute)
 	w.slack.Err = errors.New("down")
-	if _, err := w.desk.Search(bg, acmeAdmin, "talk", "dana"); err == nil {
+	if _, err := w.search("talk", "dana"); err == nil {
 		t.Fatal("Search with Slack down worked")
 	}
 	if list, err := w.desk.List(bg, acmeAdmin); err != nil || len(list) != 1 || list[0].Name != "dana" {
@@ -272,7 +272,7 @@ func TestSearchAndList(t *testing.T) {
 	for i := range 30 {
 		w.slack.People = append(w.slack.People, core.SlackUser{ID: fmt.Sprintf("U5%02d", i), Name: "sam"})
 	}
-	if got, err := w.desk.Search(bg, acmeAdmin, "talk", "sam"); err != nil || len(got) != 20 {
+	if got, err := w.search("talk", "sam"); err != nil || len(got) != 20 {
 		t.Fatalf("Search = %d people, %v", len(got), err)
 	}
 }
@@ -340,7 +340,7 @@ func TestSetTalk(t *testing.T) {
 func TestTheDeskNeedsAConnectedOrganization(t *testing.T) {
 	calls := func(w *deskWorld) map[string]error {
 		_, list := w.desk.List(bg, acmeAdmin)
-		_, search := w.desk.Search(bg, acmeAdmin, "talk", "x")
+		_, search := w.search("talk", "x")
 		_, perms := w.desk.Permissions(bg, acmeAdmin, "talk")
 		return map[string]error{"List": list, "Search": search, "Permissions": perms, "SetPermissions": w.desk.SetPermissions(bg, acmeAdmin, "talk", map[string]core.PermissionChange{core.PermTalk: {Mode: core.TalkAll}}), "Remove": w.desk.Remove(bg, acmeAdmin, "U1")}
 	}
@@ -373,6 +373,16 @@ func TestTheDeskNeedsAConnectedOrganization(t *testing.T) {
 	}
 }
 
+// search is Search as a page of one link sees it: nobody found while names
+// are still to be read is ErrNamesLoading.
+func (w *deskWorld) search(conversation, q string) ([]core.FoundUser, error) {
+	got, loading, err := w.desk.Search(bg, acmeAdmin, conversation, q)
+	if err == nil && loading && len(got) == 0 {
+		err = core.ErrNamesLoading
+	}
+	return got, err
+}
+
 // roomOf puts n people in the Slack channel of acme's link, in a workspace
 // that has many more.
 func (w *deskWorld) roomOf(n int) {
@@ -394,7 +404,7 @@ func TestSearchStaysInTheChannelOfTheLink(t *testing.T) {
 	w.slack.In = map[string][]string{"C1": {"U1", "UBOT"}, "G1": {"U3"}}
 	search := func(conversation, q string) string {
 		t.Helper()
-		got, err := w.desk.Search(bg, acmeAdmin, conversation, q)
+		got, err := w.search(conversation, q)
 		if err != nil {
 			t.Fatalf("Search in %q: %v", conversation, err)
 		}
@@ -419,7 +429,7 @@ func TestSearchStaysInTheChannelOfTheLink(t *testing.T) {
 	if w.slack.Lookups() != 3 {
 		t.Errorf("%d names were read, want those of the 3 members", w.slack.Lookups())
 	}
-	if _, err := w.desk.Search(bg, acmeAdmin, "nothing", "dana"); !errors.Is(err, core.ErrNotFound) {
+	if _, err := w.search("nothing", "dana"); !errors.Is(err, core.ErrNotFound) {
 		t.Errorf("no such link = %v", err)
 	}
 	// Only a person of the channel can be selected, and a save that adds
@@ -435,9 +445,9 @@ func TestSearchStaysInTheChannelOfTheLink(t *testing.T) {
 	}
 	// The bot was removed from one channel: its own search says so, and the
 	// search in all links goes on with the other.
-	w.clock.Advance(2 * time.Minute)
+	w.clock.Advance(6 * time.Minute)
 	delete(w.slack.In, "C1")
-	if _, err := w.desk.Search(bg, acmeAdmin, "talk", "dana"); !errors.Is(err, core.ErrNotMember) {
+	if _, err := w.search("talk", "dana"); !errors.Is(err, core.ErrNotMember) {
 		t.Errorf("a channel that the bot cannot see = %v", err)
 	}
 	if got := search("", "dana"); got != "U3 " {
@@ -470,7 +480,7 @@ func TestALargeChannelIsReadAtThePaceOfSlack(t *testing.T) {
 	// Typing a name is many searches. Together they read no more names than
 	// Slack allows in a minute, and the members once.
 	for _, q := range []string{"p", "pe", "per", "pers", "person 00150"} {
-		if _, err := w.desk.Search(bg, acmeAdmin, "talk", q); err != nil && !errors.Is(err, core.ErrNamesLoading) {
+		if _, err := w.search("talk", q); err != nil && !errors.Is(err, core.ErrNamesLoading) {
 			t.Fatal(err)
 		}
 	}
@@ -478,11 +488,11 @@ func TestALargeChannelIsReadAtThePaceOfSlack(t *testing.T) {
 		t.Fatalf("5 searches read %d names and %d lists of members, want 80 and 1", w.slack.Lookups(), w.slack.Calls())
 	}
 	// Nobody found is not the truth yet, and the page is told so.
-	if _, err := w.desk.Search(bg, acmeAdmin, "talk", "person 00150"); !errors.Is(err, core.ErrNamesLoading) {
+	if _, err := w.search("talk", "person 00150"); !errors.Is(err, core.ErrNamesLoading) {
 		t.Fatalf("a name that is not read yet = %v, want ErrNamesLoading", err)
 	}
 	// The connected person is the last of the channel and was read first.
-	if got, err := w.desk.Search(bg, acmeAdmin, "talk", "person 00299"); err != nil || len(got) != 1 || got[0].Member != "dana" {
+	if got, err := w.search("talk", "person 00299"); err != nil || len(got) != 1 || got[0].Member != "dana" {
 		t.Fatalf("the connected person = %+v, %v", got, err)
 	}
 	// The background reads the rest, over some minutes.
@@ -491,7 +501,7 @@ func TestALargeChannelIsReadAtThePaceOfSlack(t *testing.T) {
 	for w.slack.Lookups() < 300 && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
-	if got, err := w.desk.Search(bg, acmeAdmin, "talk", "person 00150"); err != nil || len(got) != 1 || w.slack.Lookups() != 300 {
+	if got, err := w.search("talk", "person 00150"); err != nil || len(got) != 1 || w.slack.Lookups() != 300 {
 		t.Fatalf("after the background: %+v, %v, %d names read", got, err, w.slack.Lookups())
 	}
 	if took := w.clock.Now().Sub(t0); took < 3*time.Minute {
@@ -504,7 +514,7 @@ func TestSearchWaitsWhenSlackSaysSo(t *testing.T) {
 	w.roomOf(300)
 	w.desk = core.NewPeopleDesk(w.orgs, w.people, w.sealer, w.slack, w.admins, w.replies, func(code, _ string) string { return code }, heldClock{w.clock, make(chan struct{})})
 	w.slack.UserErr = &core.RateLimitError{After: 5 * time.Minute}
-	if _, err := w.desk.Search(bg, acmeAdmin, "talk", "person"); !errors.Is(err, core.ErrNamesLoading) {
+	if _, err := w.search("talk", "person"); !errors.Is(err, core.ErrNamesLoading) {
 		t.Fatalf("a 429 for the names = %v, want ErrNamesLoading", err)
 	}
 	asked := w.slack.Lookups()
@@ -512,19 +522,19 @@ func TestSearchWaitsWhenSlackSaysSo(t *testing.T) {
 		t.Errorf("%d more calls after the first 429", asked)
 	}
 	w.clock.Advance(4 * time.Minute)
-	_, _ = w.desk.Search(bg, acmeAdmin, "talk", "person")
+	_, _ = w.search("talk", "person")
 	if w.slack.Lookups() != asked {
 		t.Errorf("Slack was asked again before its Retry-After")
 	}
 	w.slack.UserErr = nil
 	w.clock.Advance(2 * time.Minute)
-	if got, err := w.desk.Search(bg, acmeAdmin, "talk", "person"); err != nil || len(got) != 20 {
+	if got, err := w.search("talk", "person"); err != nil || len(got) != 20 {
 		t.Fatalf("after the Retry-After: %d people, %v", len(got), err)
 	}
 	// The members of the channel: what was read before is still good.
-	w.clock.Advance(2 * time.Minute)
+	w.clock.Advance(6 * time.Minute)
 	w.slack.Err = &core.RateLimitError{After: time.Minute}
-	if got, err := w.desk.Search(bg, acmeAdmin, "talk", "person"); err != nil || len(got) != 20 {
+	if got, err := w.search("talk", "person"); err != nil || len(got) != 20 {
 		t.Fatalf("with a 429 for the members: %d people, %v", len(got), err)
 	}
 }

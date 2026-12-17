@@ -158,6 +158,7 @@ HOME_ORIGIN="http://home.statefs.localhost:8503"
 names() {
   RUN=$(cat "$RUNFILE" 2>/dev/null || echo 0)
   A_SUP=e2e-support-$RUN   # org A: linked to #support
+  A_PRIV=e2e-private-$RUN  # org A: linked to a private channel in the mirror step
   A_RND=e2e-random-$RUN    # org A: linked to #random, where the bot is not a member
   B_OPS=e2e-ops-$RUN       # org B: linked to #ops
   C_GEN=e2e-general-$RUN   # org C: linked to #general
@@ -677,7 +678,8 @@ step_reconnect() {
   [ "$keys_after" = "$keys_before" ] || fail "keys of $user: $keys_before before, $keys_after after (the old one must be revoked, one new one made)"
   gw "$tb" GET /v1/slack; expect 200 "state of $B after"
   [ "$(jq -r '[.state, (.links | length), .links[0].state] | join(",")' <<<"$HTTP_BODY")" = "connected,1,running" ] || fail "state of $B after reconnect: $HTTP_BODY"
-  mirror_org "$B" globex "$B_OPS" "$B_CH_OPS" "$B_USER" eve 24
+  # Its own text: the mirror step posts in the same channel and looks for one message.
+  RUN="reconnect-$RUN" mirror_org "$B" globex "$B_OPS" "$B_CH_OPS" "$B_USER" eve 24
   echo "PASS reconnect: org $B reconnected with a new enrollment: new sealed identity, same tokens and link, old key revoked ($keys_before key before, $keys_after after), the bridge restarted and mirrors both ways"
 }
 
@@ -712,6 +714,15 @@ step_mirror() {
   say "mirror: v1's out and in for each organization"
   mirror_org "$A" acme "$A_SUP" "$A_CH_SUP" "$A_USER" dana 1
   mirror_org "$B" globex "$B_OPS" "$B_CH_OPS" "$B_USER" eve 2
+  # a private channel that the bot is in: the same, both ways
+  local ta
+  ta=$(tok "$A" admin)
+  home_link "$A" "$A_PRIV" "$A_CH_PRIV"
+  expect 200 "link a private channel"
+  [ "$(jq -r .state <<<"$HTTP_BODY")" = running ] || fail "the link to the private channel does not run: $HTTP_BODY"
+  mirror_org "$A" acme "$A_PRIV" "$A_CH_PRIV" "$A_USER" dana 5
+  gw "$ta" DELETE "/v1/slack/links/$A_PRIV"; expect 204 "remove the link of the private channel"
+  echo "PASS mirror private: the link to a private channel runs, and carries messages both ways"
   # nothing crosses
   [ "$(posted_q acme '[.[] | select(.blocks[1].text | test("report of globex"))] | length')" = 0 ] || fail "org B's report is in org A's Slack"
   [ "$(posted_q globex '[.[] | select(.blocks[1].text | test("report of acme"))] | length')" = 0 ] || fail "org A's report is in org B's Slack"
@@ -1152,7 +1163,7 @@ step_talk() {
 
   # the admin finds and selects the person
   gw "$te" GET "${perms%/permissions}/users?q=osc"; expect 200 "search the people of the link's Slack channel"
-  [ "$(jq -r '[.[] | .slack_user + "=" + (.member // "")] | join(",")' <<<"$HTTP_BODY")" = "$E_USER=$member" ] || fail "the search answered $HTTP_BODY"
+  [ "$(jq -r '[.users[] | .slack_user + "=" + (.member // "")] | join(",")' <<<"$HTTP_BODY")" = "$E_USER=$member" ] || fail "the search answered $HTTP_BODY"
   gw "$te" PUT "$perms" "$(jq -nc --arg u "$E_USER" --arg m "$member" '{talk:{mode:"selected",users:[{slack_user:$u,member:$m}]}}')"
   expect 200 "select the person"
   says_to "$E_USER" "yes, do it $RUN" "$root" "$s1,thread,member"

@@ -52,13 +52,19 @@ func firstOf(names ...string) string {
 	return ""
 }
 
+// maxMemberPages bounds the pages of one read of the members of a channel.
+const maxMemberPages = 200
+
 // Members implements core.SlackPeople: conversations.members, page by page.
+// Slack takes a limit under 1000, and may answer fewer. A channel that does
+// not end is an error, so that nobody is said to be missing from a list that
+// was cut.
 // A 429 is answered at once, as it is: an admin's page waits for this call.
 func (k *Checker) Members(ctx context.Context, botToken, channel string) ([]string, error) {
 	c := k.client(botToken)
-	form := url.Values{"channel": {channel}, "limit": {"1000"}}
+	form := url.Values{"channel": {channel}, "limit": {"999"}}
 	var out []string
-	for range 50 { // 50 pages of 1000 people
+	for range maxMemberPages {
 		var page struct {
 			Members []string `json:"members"`
 			Meta    struct {
@@ -74,19 +80,23 @@ func (k *Checker) Members(ctx context.Context, botToken, channel string) ([]stri
 		}
 		out = append(out, page.Members...)
 		if page.Meta.Next == "" {
-			break
+			return out, nil
 		}
 		form.Set("cursor", page.Meta.Next)
 	}
-	return out, nil
+	return nil, fmt.Errorf("slack conversations.members: more than %d pages", maxMemberPages)
 }
 
-// User implements core.SlackPeople: users.info.
+// User implements core.SlackPeople: users.info. A user whom Slack does not
+// show to the app is one that it does not know.
 func (k *Checker) User(ctx context.Context, botToken, team, id string) (core.SlackUser, error) {
 	var out struct {
 		User slackUser `json:"user"`
 	}
 	if err := k.client(botToken).call(ctx, "users.info", url.Values{"user": {id}}, nil, &out); err != nil {
+		if isCode(err, "user_not_visible") {
+			return core.SlackUser{}, fmt.Errorf("slack users.info: user_not_visible: %w", core.ErrNotFound)
+		}
 		return core.SlackUser{}, refused(err)
 	}
 	if out.User.ID != id {

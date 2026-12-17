@@ -143,3 +143,42 @@ func TestNotePostsPlainTextToTheChannel(t *testing.T) {
 		t.Fatal("a channel that does not exist is no error")
 	}
 }
+
+// Slack documents two codes for a channel type that the token's scopes do
+// not allow. With either, the public channels are still listed.
+func TestAnOlderInstallStillListsItsPublicChannels(t *testing.T) {
+	for _, code := range []string{"missing_scope", "invalid_types"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.FormValue("types"), "private_channel") {
+				_, _ = fmt.Fprintf(w, `{"ok":false,"error":%q}`, code)
+				return
+			}
+			_, _ = w.Write([]byte(`{"ok":true,"channels":[{"id":"C1","name":"one"}]}`))
+		}))
+		got, err := NewChecker(CheckerConfig{APIURL: srv.URL}).BotChannels(bg, "xoxb-1")
+		srv.Close()
+		if err != nil || len(got) != 1 || got[0].ID != "C1" {
+			t.Errorf("%s: %+v, %v", code, got, err)
+		}
+	}
+}
+
+func TestMembersOfAChannelThatDoesNotEnd(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true,"members":["U1"],"response_metadata":{"next_cursor":"more"}}`))
+	}))
+	defer srv.Close()
+	if got, err := NewChecker(CheckerConfig{APIURL: srv.URL}).Members(bg, "xoxb-1", "C1"); err == nil {
+		t.Errorf("a list that was cut = %d people and no error", len(got))
+	}
+}
+
+func TestAUserWhomSlackDoesNotShow(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":false,"error":"user_not_visible"}`))
+	}))
+	defer srv.Close()
+	if _, err := NewChecker(CheckerConfig{APIURL: srv.URL}).User(bg, "xoxb-1", "T", "U1"); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("user_not_visible = %v", err)
+	}
+}

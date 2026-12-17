@@ -84,7 +84,7 @@ flowchart LR
   subgraph CORE["internal/core (standard library only)"]
     OUT["Outbound<br/>Pump"]
     IN["Inbound<br/>Enqueue, Drain, HandleMessage,<br/>CatchUp, Hide, Resume, SkipToNow"]
-    LNK["Links<br/>Check, PublicChannel"]
+    LNK["Links<br/>Check, LinkableChannel"]
     REG["Registrar<br/>Register"]
     PURE["pure functions<br/>Render, Translate, Withdrawal,<br/>EventID, IsOwnRow, LooksSecret,<br/>CheckBridgePost"]
     PORTS{{"ports<br/>Conversations, Slack, Journal,<br/>Enroller, KeyStore"}}

@@ -50,8 +50,8 @@ Errors: `code_expired` (410: unknown, used or expired; the gateway cannot tell w
 |---|---|
 | `list` | `[{"slack_user", "name", "image", "member", "connected_at"}]` |
 | `remove` | 204 |
-| `link_permissions.search` | people in the Slack channel of the link: at most 20 of `{"slack_user", "name", "real_name", "image", "member"}` |
-| `people.search` | the same, for people in the channels of all links. Use it only when the description has no `link_permissions.search` |
+| `link_permissions.search` | `{"users": [...], "loading": false}`: the people in the Slack channel of the link, at most 20 of `{"slack_user", "name", "real_name", "image", "member"}` |
+| `people.search` | a plain list of the same people, from the channels of **all** links, with no `loading`. Use it only when the description has no `link_permissions.search` (an older gateway) |
 | `get`, `set` | `{"talk": {"mode", "users": [...], "changed_by", "changed_at"}, "approve": {…the same…}, "instruct": {…the same…}}` |
 
 - `mode` is `nobody` (the default), `all` or `selected`. `users` goes with `selected` only.
@@ -66,7 +66,8 @@ Errors: `code_expired` (410: unknown, used or expired; the gateway cannot tell w
   - For a user from the search, send the `member` of the search, or `null`.
   - For "select again", send the value of `connected` as `member`. Do this only when the admin clicks it.
   - If a connection changed in the meantime, the answer is `selection_changed` (409) and nothing is stored: read the settings again.
-- The errors of a search: `names_loading` (409: nobody found yet, and the gateway still reads the names of a large channel; try again in a minute), `not_member` (409: the app is not in the Slack channel) and `private` (409: the workspace must approve the app again). `set` answers `not_in_channel` (409) for a new person who is not in the Slack channel, and stores nothing. The description has words for each.
+- `loading` is `true` while the gateway still reads the names of a large channel (minutes, or hours for thousands of people). Show the people that came, and below them that there may be more; show the same when the list is empty. A search for the exact Slack user id works at once.
+- The errors of a search: `not_member` (409: the app is not in the Slack channel) and `private` (409: the workspace must approve the app again). `people.search` also answers `names_loading` (409) when it found nobody and names are still being read. `set` answers `not_in_channel` (409) for a new person who is not in the Slack channel, and `names_loading` (409) for one whom Slack did not name yet; it stores nothing then. The description has words for each.
 - Show the Slack user id and the image beside the name. Two people can have one name.
 
 - After a `set` that changes who has a permission (the mode, or the selected Slack users), the gateway posts one short note in the Slack channel, for example `Permissions changed by alice: Instruct is now for Dana, Bob.` One note for each save; none when nothing changed. It never pings anybody and holds no secret. If the note cannot be posted, the save still works. home does nothing for this.

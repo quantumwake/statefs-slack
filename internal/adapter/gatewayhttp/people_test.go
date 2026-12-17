@@ -6,11 +6,14 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 
 	"github.com/quantumwake/statefs-slack/internal/adapter/gatewayhttp"
 	"github.com/quantumwake/statefs-slack/internal/core"
@@ -107,8 +110,8 @@ func TestConnectAPersonAndLetThemTalk(t *testing.T) {
 	if l := a.call(t, "GET", "/v1/slack/users?q=fox", "admin-a", "").list(t); len(l) != 1 || l[0]["real_name"] != "Sam Fox" || l[0]["member"] != "sam" {
 		t.Fatalf("users: %v", l)
 	}
-	if l := a.call(t, "GET", "/v1/slack/links/talk/users?q=sam", "admin-a", "").list(t); len(l) != 1 || l[0]["slack_user"] != "U1" {
-		t.Fatalf("users of the link: %v", l)
+	if r := a.call(t, "GET", "/v1/slack/links/talk/users?q=sam", "admin-a", ""); r.json(t)["loading"] != false || !strings.Contains(string(r.body), `"slack_user":"U1"`) {
+		t.Fatalf("users of the link: %s", r.body)
 	}
 	wantError(t, a.call(t, "GET", "/v1/slack/links/nothing/users?q=sam", "admin-a", ""), 404, "link_not_found")
 	if l := a.call(t, "GET", "/v1/slack/users?q=eve", "admin-a", "").list(t); len(l) != 1 || l[0]["member"] != nil {
@@ -223,9 +226,12 @@ func TestTheChannelOfTheLinkLimitsThePeople(t *testing.T) {
 	wantError(t, a.call(t, "PUT", perms, "admin-a", `{"talk":{"mode":"selected","users":[{"slack_user":"U2","member":null}]}}`), 409, "not_in_channel")
 	set := func(change func(*core.FakeSlackPeople)) { a.slack.Set(change) }
 	set(func(f *core.FakeSlackPeople) { f.UserErr = &core.RateLimitError{After: time.Minute} })
-	wantError(t, a.call(t, "GET", search, "admin-a", ""), 409, "names_loading")
+	if r := a.call(t, "GET", search, "admin-a", ""); r.status != 200 || strings.TrimSpace(string(r.body)) != `{"loading":true,"users":[]}` {
+		t.Errorf("a search while names load: %d %s", r.status, r.body)
+	}
+	wantError(t, a.call(t, "GET", "/v1/slack/users?q=sam", "admin-a", ""), 409, "names_loading")
 	set(func(f *core.FakeSlackPeople) { f.UserErr, f.In = nil, map[string][]string{} })
-	a.clock.Advance(2 * time.Minute)
+	a.clock.Advance(6 * time.Minute)
 	wantError(t, a.call(t, "GET", search, "admin-a", ""), 409, "not_member")
 	set(func(f *core.FakeSlackPeople) { f.Err = core.ErrPrivateChannel })
 	wantError(t, a.call(t, "GET", search, "admin-a", ""), 409, "private")
@@ -500,4 +506,44 @@ func TestTheSubPermissionsAreSetAndKeptByAnOlderPage(t *testing.T) {
 	}
 	wantError(t, a.call(t, "PUT", perms, "admin-a", `{"release":{"mode":"everyone"}}`), 400, "bad_request")
 	wantError(t, a.call(t, "PUT", perms, "member-a", `{"merge":{"mode":"all"}}`), 403, "forbidden")
+}
+
+// When Slack asks to wait, the list of channels and a new link say so, with
+// Slack's time. They are not a failure of the gateway.
+func TestSlackAsksToWait(t *testing.T) {
+	a := talkAPI(t, nil)
+	a.check["ta"].Err = &core.RateLimitError{After: 9 * time.Second}
+	for _, r := range []reply{
+		a.call(t, "GET", "/v1/slack/channels", "admin-a", ""),
+		a.call(t, "POST", "/v1/slack/links", "admin-a", `{"conversation":"new","channel":"C2"}`),
+	} {
+		wantError(t, r, 429, "rate_limited")
+		if r.header.Get("Retry-After") != "9" {
+			t.Errorf("Retry-After = %q", r.header.Get("Retry-After"))
+		}
+	}
+}
+
+// The link that creates the app has the whole manifest, without its
+// comments.
+func TestTheCreateLinkHasTheManifestWithoutComments(t *testing.T) {
+	u, err := url.Parse(gatewayhttp.Description().Advanced.Create.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := u.Query().Get("manifest_yaml")
+	file, err := os.ReadFile("manifest.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got, want map[string]any
+	if err := errors.Join(yaml.Unmarshal([]byte(sent), &got), yaml.Unmarshal(file, &want)); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the link creates another app:\n%v\nwant\n%v", got, want)
+	}
+	if strings.Contains(sent, "# ") || len(u.String()) > 2944 {
+		t.Errorf("the link has %d characters:\n%s", len(u.String()), sent)
+	}
 }

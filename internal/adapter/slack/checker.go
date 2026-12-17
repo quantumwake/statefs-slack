@@ -133,11 +133,12 @@ const channelTypes = "public_channel,private_channel"
 // only the channels that the bot is in. The number of calls goes with those,
 // not with the size of the workspace. A workspace that approved the app
 // before it could read private channels refuses that type; its public
-// channels are still listed.
+// channels are still listed. Slack documents two codes for a type that the
+// scopes do not allow: missing_scope and invalid_types.
 func (k *Checker) BotChannels(ctx context.Context, botToken string) ([]core.Channel, error) {
 	c := k.client(botToken)
 	out, err := botChannels(ctx, c, channelTypes)
-	if isCode(err, missingScope) {
+	if isCode(err, missingScope) || isCode(err, "invalid_types") {
 		out, err = botChannels(ctx, c, "public_channel")
 	}
 	return out, refused(err)

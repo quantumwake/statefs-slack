@@ -18,18 +18,23 @@ import (
 
 const (
 	// membersTTL is how long the members of a channel are kept.
-	membersTTL = time.Minute
-	// namesTTL is how long the name of a person is kept.
-	namesTTL = 12 * time.Hour
-	// lookupsPerMinute is the most names that the gateway reads for one
-	// workspace in a minute. Slack allows about 100 (users.info, tier 4), and
-	// the workspace's bridge reads names with the same bot token.
-	lookupsPerMinute = 80
-	// fillReserve is the part of lookupsPerMinute that the reading in the
-	// background leaves for a person who waits.
-	fillReserve = 20
+	membersTTL = 5 * time.Minute
+	// membersFresh is how old they may be when somebody seems to be missing:
+	// the person may have joined the channel a moment ago.
+	membersFresh = 10 * time.Second
+	// namesTTL is how long the name of a person is kept, and unreadFor how
+	// long a person whom Slack could not answer for is not asked about again.
+	namesTTL  = 24 * time.Hour
+	unreadFor = 5 * time.Minute
+	// NamesPerMinute is the most names that the gateway reads for one
+	// workspace in a minute, in all its processes together. Slack allows
+	// about 100 (users.info, tier 4) for the workspace. The rest is for the
+	// workspace's bridge, which reads the names of writers with the same bot
+	// token, and for a person who is named by id (the eighth part more).
+	// A process that shares the work takes its part (WithNamesPerMinute).
+	NamesPerMinute = 80
 	// fillFor bounds one reading in the background.
-	fillFor = 2 * time.Hour
+	fillFor = 24 * time.Hour
 	// lookupsAtOnce is how many names are read side by side.
 	lookupsAtOnce = 8
 	// maxRosters bounds the workspaces whose people are kept.
@@ -38,14 +43,17 @@ const (
 
 // roster is what Slack said about the people of one workspace.
 type roster struct {
-	reading sync.Mutex // held while names are read: one reader at a time
+	reading chan struct{} // holds one token while names are read: one reader at a time
+	limit   int           // the most names in a minute
+	used    time.Time     // when it was asked for last; PeopleDesk.mu guards it
 
 	mu      sync.Mutex
 	members map[string]memberList
 	users   map[string]knownUser
-	minute  time.Time // when the minute of spent began
-	spent   int       // names read in that minute
-	until   time.Time // Slack asked for no call before this time
+	unread  map[string]time.Time // whom Slack could not answer for, and when
+	minute  time.Time            // when the minute of spent began
+	spent   int                  // names read in that minute
+	until   time.Time            // Slack asked for no call before this time
 	want    map[string]bool
 	filling bool // a reading in the background runs
 }
@@ -60,7 +68,13 @@ type knownUser struct {
 	at time.Time
 }
 
-// missing answers the ids whose names are not known, in order.
+// reserve is the part of a minute that the reading in the background leaves
+// for a person who waits, and extra what a person named by id may take above
+// the limit.
+func (r *roster) reserve() int { return r.limit / 4 }
+func (r *roster) extra() int   { return max(1, r.limit/8) }
+
+// missing answers the ids whose names are to be read now, in order.
 func (r *roster) missing(ids []string, now time.Time) []string {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -70,6 +84,9 @@ func (r *roster) missing(ids []string, now time.Time) []string {
 func (r *roster) missingLocked(ids []string, now time.Time) []string {
 	var out []string
 	for _, id := range ids {
+		if at, ok := r.unread[id]; ok && now.Sub(at) < unreadFor {
+			continue
+		}
 		if u, ok := r.users[id]; !ok || now.Sub(u.at) >= namesTTL {
 			out = append(out, id)
 		}
@@ -78,7 +95,8 @@ func (r *roster) missingLocked(ids []string, now time.Time) []string {
 }
 
 // take answers how many of n names may be read now, and counts them.
-// reserve is the part of the minute that the caller leaves alone.
+// reserve is the part of the minute that the caller leaves alone; below 0 it
+// is what the caller may take above the limit.
 func (r *roster) take(n, reserve int, now time.Time) int {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -88,9 +106,16 @@ func (r *roster) take(n, reserve int, now time.Time) int {
 	if now.Sub(r.minute) >= time.Minute {
 		r.minute, r.spent = now, 0
 	}
-	n = max(0, min(n, lookupsPerMinute-reserve-r.spent))
+	n = max(0, min(n, r.limit-reserve-r.spent))
 	r.spent += n
 	return n
+}
+
+// give returns n names that take counted and nobody asked for.
+func (r *roster) give(n int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.spent -= n
 }
 
 // learn keeps a person.
@@ -98,6 +123,15 @@ func (r *roster) learn(u SlackUser, now time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.users[u.ID] = knownUser{SlackUser: u, at: now}
+	delete(r.unread, u.ID)
+}
+
+// skip keeps that Slack could not answer for a person: one such member must
+// not stop the names of the others.
+func (r *roster) skip(id string, now time.Time) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.unread[id] = now
 }
 
 // pause keeps Slack's answer 429: no name is read before the time it gave.
@@ -151,26 +185,53 @@ func (r *roster) next(now time.Time, stop bool) ([]string, time.Duration) {
 		return nil, 0
 	}
 	wait := r.until.Sub(now)
-	if r.spent >= lookupsPerMinute-fillReserve {
+	if r.spent >= r.limit-r.reserve() {
 		wait = max(wait, r.minute.Add(time.Minute).Sub(now))
 	}
 	return ids, max(wait, 0)
 }
 
-// roster answers what is kept of the organization's workspace.
+// WithNamesPerMinute sets the part of NamesPerMinute that this process may
+// take. Slack counts the calls of all processes together.
+func (d *PeopleDesk) WithNamesPerMinute(n int) *PeopleDesk {
+	d.namesPerMinute = max(1, n)
+	return d
+}
+
+// roster answers what is kept of the organization's workspace. With too many
+// kept, the one that nobody asked for the longest goes. One whose names are
+// being read stays: the reader holds it, and a second one would count the
+// same minute from zero.
 func (d *PeopleDesk) roster(org Org) *roster {
-	key := org.Tenant + "\x00" + org.TeamID
+	key, now := org.Tenant+"\x00"+org.TeamID, d.clock.Now()
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	r := d.rosters[key]
 	if r == nil {
 		if len(d.rosters) >= maxRosters {
-			clear(d.rosters)
+			oldest := ""
+			for k, o := range d.rosters {
+				if !o.busy() && (oldest == "" || o.used.Before(d.rosters[oldest].used)) {
+					oldest = k
+				}
+			}
+			delete(d.rosters, oldest)
 		}
-		r = &roster{members: map[string]memberList{}, users: map[string]knownUser{}, want: map[string]bool{}}
+		r = &roster{
+			reading: make(chan struct{}, 1), limit: d.namesPerMinute,
+			members: map[string]memberList{}, users: map[string]knownUser{}, unread: map[string]time.Time{}, want: map[string]bool{},
+		}
 		d.rosters[key] = r
 	}
+	r.used = now
 	return r
+}
+
+// busy tells if the background reads names of the workspace.
+func (r *roster) busy() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.filling
 }
 
 // channelsOf answers the Slack channel of a link, or of every link when
@@ -193,14 +254,14 @@ func (d *PeopleDesk) channelsOf(ctx context.Context, org Org, conversation strin
 }
 
 // channelMembers answers the ids of the members of a Slack channel, bots
-// too. When Slack asks to wait, what was read before is still good.
-// ErrNotMember: the bot cannot see the channel.
-func (d *PeopleDesk) channelMembers(ctx context.Context, org Org, channel string) ([]string, error) {
+// too, as they were at most maxAge ago. When Slack asks to wait, what was
+// read before is still good. ErrNotMember: the bot cannot see the channel.
+func (d *PeopleDesk) channelMembers(ctx context.Context, org Org, channel string, maxAge time.Duration) ([]string, error) {
 	r, now := d.roster(org), d.clock.Now()
 	r.mu.Lock()
 	kept, have := r.members[channel]
 	r.mu.Unlock()
-	if have && now.Sub(kept.at) < membersTTL {
+	if have && now.Sub(kept.at) < maxAge {
 		return kept.ids, nil
 	}
 	bot, err := d.botToken(org)
@@ -223,32 +284,37 @@ func (d *PeopleDesk) channelMembers(ctx context.Context, org Org, channel string
 }
 
 // lookup reads the names of ids that are not known, as many as this minute
-// allows, and answers the ids that are left. Slack's 429 is no error: the
-// ids are left, and nothing is read until the time that Slack gave.
-func (d *PeopleDesk) lookup(ctx context.Context, org Org, ids []string, reserve int) ([]string, error) {
-	r := d.roster(org)
-	r.reading.Lock()
-	defer r.reading.Unlock()
+// allows. Slack's 429 is no error: nothing is read until the time that Slack
+// gave. A person whom Slack cannot answer for is skipped for a while. The
+// error is for a failure of them all: Slack or the token does not work.
+func (d *PeopleDesk) lookup(ctx context.Context, org Org, r *roster, ids []string, reserve int) error {
+	select {
+	case r.reading <- struct{}{}:
+		defer func() { <-r.reading }()
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 	now := d.clock.Now()
 	ids = r.missing(ids, now)
-	n := r.take(len(ids), reserve, now)
-	if n == 0 {
-		return ids, nil
-	}
 	bot, err := d.botToken(org)
 	if err != nil {
-		return ids, err
+		return err
 	}
+	n := r.take(len(ids), reserve, now)
 	var (
 		wg     sync.WaitGroup
-		mu     sync.Mutex // failed
-		failed error
+		mu     sync.Mutex // the three below
+		read   int        // Slack answered
+		bad    int        // Slack could not answer for this person
+		failed error      // the last failure
+		stop   bool       // ask for no more
 		places = make(chan struct{}, lookupsAtOnce)
+		asked  int
 	)
 	stopped := func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		return failed != nil
+		return stop
 	}
 	for _, id := range ids[:n] {
 		places <- struct{}{}
@@ -256,38 +322,53 @@ func (d *PeopleDesk) lookup(ctx context.Context, org Org, ids []string, reserve 
 			<-places
 			break
 		}
+		asked++
 		wg.Go(func() {
 			defer func() { <-places }()
 			u, err := d.slack.User(ctx, bot, org.TeamID, id)
 			if errors.Is(err, ErrNotFound) {
 				u, err = SlackUser{ID: id, Outside: true}, nil
 			}
-			if err != nil {
-				mu.Lock()
+			mu.Lock()
+			defer mu.Unlock()
+			switch {
+			case err == nil:
+				read++
+				r.learn(u, now)
+			case errors.Is(err, ErrRateLimited):
+				r.pause(now.Add(RetryAfter(err, time.Minute)))
+				stop = true
+			case errors.Is(err, ErrTokenInvalid) || ctx.Err() != nil:
+				failed, stop = err, true
+			default:
+				r.skip(id, now)
 				failed = err
-				mu.Unlock()
-				return
+				bad++
+				stop = stop || bad > lookupsAtOnce
 			}
-			r.learn(u, now)
 		})
 	}
 	wg.Wait()
-	if errors.Is(failed, ErrRateLimited) {
-		r.pause(now.Add(RetryAfter(failed, time.Minute)))
-		failed = nil
+	r.give(n - asked)
+	if read > 0 && !stop {
+		return nil
 	}
-	return r.missing(ids, now), failed
+	return failed
 }
 
-// peopleOf answers the people of ids by id, and how many names are still to
-// be read. The background reads those.
-func (d *PeopleDesk) peopleOf(ctx context.Context, org Org, ids []string) (map[string]SlackUser, int, error) {
+// peopleOf answers the people of ids by id, those whose names are read, and
+// if some are not. The background reads those. reserve is as in take.
+func (d *PeopleDesk) peopleOf(ctx context.Context, org Org, ids []string, reserve int) (map[string]SlackUser, bool, error) {
 	r := d.roster(org)
-	left, err := d.lookup(ctx, org, ids, 0)
-	if err == nil && len(left) > 0 && r.queue(left) {
-		go d.fill(org.Tenant, org.TeamID, r)
+	err := d.lookup(ctx, org, r, ids, reserve)
+	if err == nil {
+		if left := r.missing(ids, d.clock.Now()); len(left) > 0 && r.queue(left) {
+			go d.fill(org.Tenant, org.TeamID, r)
+		}
 	}
-	return r.known(ids), len(left), err
+	users := r.known(ids)
+	loading := slices.ContainsFunc(ids, func(id string) bool { _, ok := users[id]; return !ok })
+	return users, loading, err
 }
 
 // fill reads the names that a request had no room for, at the pace that
@@ -308,7 +389,7 @@ func (d *PeopleDesk) fill(tenant, team string, r *roster) {
 				err = ErrNotConnected
 			}
 			if err == nil {
-				_, err = d.lookup(ctx, org, ids, fillReserve)
+				err = d.lookup(ctx, org, r, ids, r.reserve())
 			}
 		}
 		if err != nil {
@@ -324,7 +405,7 @@ func (d *PeopleDesk) names(ctx context.Context, org Org, ids []string) map[strin
 	if len(ids) == 0 {
 		return nil
 	}
-	out, _, _ := d.peopleOf(ctx, org, ids)
+	out, _, _ := d.peopleOf(ctx, org, ids, 0)
 	return out
 }
 
@@ -340,30 +421,30 @@ type FoundUser struct {
 // looks in the channels of all links: a page that does not know the link
 // asks so. It never looks at the rest of the workspace.
 //
-// The names of a large channel are read over some minutes, the connected
-// people first. ErrNamesLoading: nobody was found, and names are still to be
-// read.
-func (d *PeopleDesk) Search(ctx context.Context, who Principal, conversation, q string) ([]FoundUser, error) {
+// The names of a large channel are read over a longer time, the connected
+// people first. loading tells that some are still to be read: there may be
+// more people than the answer has. A person whose id is q is read at once.
+func (d *PeopleDesk) Search(ctx context.Context, who Principal, conversation, q string) (found []FoundUser, loading bool, err error) {
 	q = strings.ToLower(strings.TrimSpace(q))
 	if q == "" || len(q) > 100 {
-		return nil, fmt.Errorf("%w: q is a part of a name", ErrBadInput)
+		return nil, false, fmt.Errorf("%w: q is a part of a name", ErrBadInput)
 	}
 	org, err := d.org(ctx, who.Tenant)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	channels, err := d.channelsOf(ctx, org, conversation)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 	member := map[string]bool{}
 	for _, ch := range channels {
-		ids, err := d.channelMembers(ctx, org, ch)
+		ids, err := d.channelMembers(ctx, org, ch, membersTTL)
 		if conversation == "" && errors.Is(err, ErrNotMember) {
 			continue // a link that is refused: the others still count
 		}
 		if err != nil {
-			return nil, err
+			return nil, false, err
 		}
 		for _, id := range ids {
 			member[id] = true
@@ -371,21 +452,21 @@ func (d *PeopleDesk) Search(ctx context.Context, who Principal, conversation, q 
 	}
 	connected, err := d.connected(ctx, org)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
-	// The person whose id was typed, then the connected people, then the rest.
-	rank := func(id string) int {
-		switch {
-		case strings.ToLower(id) == q:
-			return 0
-		case connected[id] != "":
-			return 1
-		}
-		return 2
-	}
-	ids := make([]string, 0, len(member))
+	ids, reserve := make([]string, 0, len(member)), 0
 	for id := range member {
 		ids = append(ids, id)
+	}
+	if i := slices.IndexFunc(ids, func(id string) bool { return strings.EqualFold(id, q) }); i >= 0 {
+		ids, reserve = ids[i:i+1], -d.roster(org).extra()
+	}
+	// The connected people first, then the rest.
+	rank := func(id string) int {
+		if connected[id] != "" {
+			return 0
+		}
+		return 1
 	}
 	slices.SortFunc(ids, func(x, y string) int {
 		if c := rank(x) - rank(y); c != 0 {
@@ -393,18 +474,16 @@ func (d *PeopleDesk) Search(ctx context.Context, who Principal, conversation, q 
 		}
 		return strings.Compare(x, y)
 	})
-	users, left, err := d.peopleOf(ctx, org, ids)
-	if err != nil {
-		return nil, err
+	users, loading, err := d.peopleOf(ctx, org, ids, reserve)
+	// Slack fails now, and some names are known: those are an answer.
+	if err != nil && (len(users) == 0 || errors.Is(err, ErrTokenInvalid) || ctx.Err() != nil) {
+		return nil, false, err
 	}
 	var out []FoundUser
 	for _, u := range users {
-		if !u.Outside && (strings.ToLower(u.ID) == q || strings.Contains(strings.ToLower(u.Name), q) || strings.Contains(strings.ToLower(u.RealName), q)) {
+		if !u.Outside && (strings.EqualFold(u.ID, q) || strings.Contains(strings.ToLower(u.Name), q) || strings.Contains(strings.ToLower(u.RealName), q)) {
 			out = append(out, FoundUser{SlackUser: u, Member: connected[u.ID]})
 		}
-	}
-	if len(out) == 0 && left > 0 {
-		return nil, ErrNamesLoading
 	}
 	slices.SortFunc(out, func(x, y FoundUser) int {
 		if c := strings.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name)); c != 0 {
@@ -415,7 +494,7 @@ func (d *PeopleDesk) Search(ctx context.Context, who Principal, conversation, q 
 	if len(out) > maxFound {
 		out = out[:maxFound]
 	}
-	return out, nil
+	return out, loading, nil
 }
 
 // connected answers the member of each connected Slack user.

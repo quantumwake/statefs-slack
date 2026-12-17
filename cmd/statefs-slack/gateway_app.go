@@ -132,6 +132,7 @@ type slackApp struct {
 	inbox    core.Inbox
 	homeURL  string
 	people   core.People
+	names    int // the most Slack names that it reads in a minute; 0: core.NamesPerMinute
 	slack    core.SlackPeople
 	forms    core.AskForms
 	noter    core.Noter

@@ -423,6 +423,8 @@ func (h *Handler) slackError(w http.ResponseWriter, err error) bool {
 	switch {
 	case err == nil:
 		return false
+	case errors.Is(err, core.ErrRateLimited):
+		tooMany(w, core.RetryAfter(err, time.Second), "Slack asks the gateway to wait; try again in a few seconds")
 	case errors.Is(err, core.ErrTooManyLinks):
 		writeError(w, http.StatusConflict, "too_many_links", err.Error())
 	case errors.Is(err, core.ErrNotConnected):

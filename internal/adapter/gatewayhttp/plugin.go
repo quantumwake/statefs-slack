@@ -3,6 +3,7 @@ package gatewayhttp
 import (
 	_ "embed"
 	"net/url"
+	"regexp"
 	"slices"
 
 	"github.com/quantumwake/statefs-slack/internal/core"
@@ -13,6 +14,11 @@ import (
 //
 //go:embed manifest.yaml
 var manifest string
+
+// comments are the comments of the manifest. The link that creates the app
+// leaves them out: they are half of it, and a browser or Slack may refuse a
+// long address.
+var comments = regexp.MustCompile(`(?m)^[ \t]*#.*\n|[ \t]+#.*$`)
 
 // Plugin describes the Slack plugin to a page that renders plugins from a
 // description (GET /v1/plugin). It holds no secret and nothing of any
@@ -260,7 +266,7 @@ func Description() Plugin {
 			Connect: Action{Name: "connect", Label: "Connect", Method: "POST", Path: "/v1/slack/connect", Body: []string{"bot_token", "app_token", "enroll_url", "username"}},
 			Create: CreateApp{
 				Label: "Create the Slack app",
-				URL:   "https://api.slack.com/apps?new_app=1&manifest_yaml=" + url.QueryEscape(manifest),
+				URL:   "https://api.slack.com/apps?new_app=1&manifest_yaml=" + url.QueryEscape(comments.ReplaceAllString(manifest, "")),
 				Steps: []string{
 					"Create: pick your workspace and click Create. The command /statefs, the buttons and the events come with the app.",
 					"Settings, Socket Mode: turn it on, and generate the app-level token (scope connections:write). Do this before you install the app.",
@@ -338,7 +344,7 @@ func Description() Plugin {
 			"selection_changed": "The connection of a selected person changed. Look at the list again, and save again.",
 			"link_not_found":    "This link does not exist any more.",
 			"not_in_channel":    "A selected person is not in the Slack channel of this link. Add them to the channel in Slack, then save again.",
-			"names_loading":     "Nobody found yet. This channel is large, and statefs is still reading its names. Try again in a minute, or search for the person's Slack member ID.",
+			"names_loading":     "This channel is large, and statefs is still reading its names. Try again later, or search for the person's Slack member ID.",
 			"not_member":        "statefs is not in the Slack channel of this link. In Slack, type /invite @statefs in the channel.",
 			// The codes of the finish call.
 			"install_not_yours":     "Another admin started this install, so statefs did not connect Slack. To connect Slack here, click Add to Slack yourself.",

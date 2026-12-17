@@ -69,5 +69,10 @@ spec=$(np worker <<<"$out")
 out=$(render --set networkPolicy.enabled=false)
 [ "$(scrape worker <<<"$out")" = "true" ] || fail "a worker with no NetworkPolicy is not annotated"
 
-[ "$failed" = 0 ] && echo "gateway chart: NetworkPolicy egress and scraping as documented"
+# 3. Slack counts the calls of all API replicas together, so each takes its part.
+for n in 1 2 4; do
+	grep -qF -- "--slack-names-per-minute=$((80 / n))" <<<"$(render --set "api.replicas=$n" "${pg[@]}")" || fail "$n API replicas do not share 80 Slack names a minute"
+done
+
+[ "$failed" = 0 ] && echo "gateway chart: NetworkPolicy egress, scraping and the Slack limit of each replica as documented"
 exit "$failed"

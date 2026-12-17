@@ -28,7 +28,7 @@ func (h *Handler) peopleRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/slack/people", h.authed(h.listPeople))
 	mux.HandleFunc("DELETE /v1/slack/people/{slack_user}", h.authed(h.removePerson))
 	mux.HandleFunc("GET /v1/slack/users", h.authed(h.searchUsers))
-	mux.HandleFunc("GET /v1/slack/links/{conversation}/users", h.authed(h.searchUsers))
+	mux.HandleFunc("GET /v1/slack/links/{conversation}/users", h.authed(h.searchLinkUsers))
 	mux.HandleFunc("GET /v1/slack/links/{conversation}/permissions", h.authed(h.permissions))
 	mux.HandleFunc("PUT /v1/slack/links/{conversation}/permissions", h.authed(h.setPermissions))
 	if h.addToSlack() {
@@ -83,7 +83,7 @@ func (h *Handler) peopleError(w http.ResponseWriter, err error) bool {
 	case errors.Is(err, core.ErrNotInChannel):
 		writeError(w, http.StatusConflict, "not_in_channel", "a selected person is not in the Slack channel of this link")
 	case errors.Is(err, core.ErrNamesLoading):
-		writeError(w, http.StatusConflict, "names_loading", "nobody found yet: the names of this large channel are still being read")
+		writeError(w, http.StatusConflict, "names_loading", "the names of this large channel are still being read")
 	case errors.Is(err, core.ErrNotMember):
 		writeError(w, http.StatusConflict, "not_member", "the app is not in the Slack channel of this link")
 	case errors.Is(err, core.ErrNotFound):
@@ -147,18 +147,36 @@ func (h *Handler) removePerson(w http.ResponseWriter, r *http.Request, who core.
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// searchUsers serves both searches: in the channel of the link that the path
-// names, and, with no link in the path, in the channels of all links.
-func (h *Handler) searchUsers(w http.ResponseWriter, r *http.Request, who core.Principal) {
-	users, err := h.cfg.People.Search(r.Context(), who, r.PathValue("conversation"), r.URL.Query().Get("q"))
+// searchLinkUsers searches the Slack channel of one link. loading tells the
+// page that there may be more people than the answer has.
+func (h *Handler) searchLinkUsers(w http.ResponseWriter, r *http.Request, who core.Principal) {
+	users, loading, err := h.cfg.People.Search(r.Context(), who, r.PathValue("conversation"), r.URL.Query().Get("q"))
 	if h.peopleError(w, err) {
 		return
 	}
+	writeJSON(w, http.StatusOK, map[string]any{"users": foundUsers(users), "loading": loading})
+}
+
+// searchUsers is the search of a page that does not know the link: in the
+// channels of all links. Its answer is a plain list, so nobody found while
+// names are still to be read is an error.
+func (h *Handler) searchUsers(w http.ResponseWriter, r *http.Request, who core.Principal) {
+	users, loading, err := h.cfg.People.Search(r.Context(), who, "", r.URL.Query().Get("q"))
+	if err == nil && loading && len(users) == 0 {
+		err = core.ErrNamesLoading
+	}
+	if h.peopleError(w, err) {
+		return
+	}
+	writeJSON(w, http.StatusOK, foundUsers(users))
+}
+
+func foundUsers(users []core.FoundUser) []map[string]any {
 	out := make([]map[string]any, len(users))
 	for i, u := range users {
 		out[i] = map[string]any{"slack_user": u.ID, "name": u.Name, "real_name": u.RealName, "image": u.Picture, "member": orNull(u.Member)}
 	}
-	writeJSON(w, http.StatusOK, out)
+	return out
 }
 
 func (h *Handler) permissions(w http.ResponseWriter, r *http.Request, who core.Principal) {

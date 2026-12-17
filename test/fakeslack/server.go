@@ -313,7 +313,7 @@ func (s *Server) Delete(channel, ts string) {
 	s.envelopes++
 	id := "env-" + strconv.Itoa(s.envelopes)
 	s.sent[id] = true
-	team, now := s.team, s.nextTS()
+	team, now, kind := s.team, s.nextTS(), s.channelType(channel)
 	s.mu.Unlock()
 
 	env := map[string]any{
@@ -321,7 +321,7 @@ func (s *Server) Delete(channel, ts string) {
 		"payload": map[string]any{
 			"token": "fake", "team_id": team, "type": "event_callback", "event_id": "Ev" + id, "event_time": time.Now().Unix(),
 			"event": map[string]any{
-				"type": "message", "subtype": "message_deleted", "channel": channel, "channel_type": "channel",
+				"type": "message", "subtype": "message_deleted", "channel": channel, "channel_type": kind,
 				"deleted_ts": ts, "ts": now, "event_ts": now, "previous_message": gone,
 			},
 		},
@@ -405,11 +405,11 @@ func (s *Server) event(m Message) {
 	s.envelopes++
 	id := "env-" + strconv.Itoa(s.envelopes)
 	s.sent[id] = true
-	team := s.team
+	team, kind := s.team, s.channelType(m.Channel)
 	s.mu.Unlock()
 
 	ev := map[string]any{
-		"type": "message", "channel": m.Channel, "channel_type": "channel", "user": m.User, "text": m.Text,
+		"type": "message", "channel": m.Channel, "channel_type": kind, "user": m.User, "text": m.Text,
 		"ts": m.TS, "event_ts": m.TS,
 	}
 	if m.ThreadTS != "" {
@@ -582,6 +582,15 @@ func (s *Server) convInfo(w http.ResponseWriter, p map[string]string) {
 	reply(w, map[string]any{"ok": true, "channel": c})
 }
 
+// channelType is the channel_type of an event: Slack calls a private channel
+// a group. s.mu is held.
+func (s *Server) channelType(id string) string {
+	if s.channels[id].Private {
+		return "group"
+	}
+	return "channel"
+}
+
 // scoped tells if the bot token has a scope; s.mu is held.
 func (s *Server) scoped(scope string) bool {
 	return slices.Contains(strings.Split(s.scopes, ","), scope)
@@ -616,6 +625,10 @@ func (s *Server) convMembers(w http.ResponseWriter, p map[string]string) {
 	defer s.mu.Unlock()
 	c, ok := s.visible(w, p["channel"])
 	if !ok {
+		return
+	}
+	if n, _ := strconv.Atoi(p["limit"]); n >= 1000 { // Slack: "a limit value under 1000"
+		fail(w, "invalid_limit")
 		return
 	}
 	ids, set := s.members[c.ID]

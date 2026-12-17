@@ -32,6 +32,8 @@ type PeopleDesk struct {
 
 	mu      sync.Mutex
 	rosters map[string]*roster // tenant and workspace → its people
+
+	namesPerMinute int // the most names that it reads for one workspace in a minute
 }
 
 const (
@@ -49,7 +51,7 @@ func NewPeopleDesk(orgs Orgs, people People, sealer Sealer, slack SlackPeople, m
 	return &PeopleDesk{
 		orgs: orgs, people: people, sealer: sealer, slack: slack, member: member, replier: replier, link: link, clock: clock,
 		random:  func(b []byte) error { _, err := rand.Read(b); return err },
-		rosters: map[string]*roster{},
+		rosters: map[string]*roster{}, namesPerMinute: NamesPerMinute,
 	}
 }
 
@@ -648,8 +650,8 @@ func (d *PeopleDesk) SetPermissions(ctx context.Context, who Principal, conversa
 }
 
 // known checks that each selected person is selected already or is a person
-// in the Slack channel of the link. A person whose name is not read yet
-// passes: they are in the channel, and a bot or a guest can never connect.
+// in the Slack channel of the link. ErrNamesLoading: Slack did not say yet
+// who one of them is, so they may be a bot.
 func (d *PeopleDesk) known(ctx context.Context, org Org, conversation, perm string, people []TalkPerson) error {
 	if len(people) == 0 {
 		return nil
@@ -667,16 +669,20 @@ func (d *PeopleDesk) known(ctx context.Context, org Org, conversation, perm stri
 	if err != nil {
 		return err
 	}
-	members, err := d.channelMembers(ctx, org, channels[0])
+	members, err := d.channelMembers(ctx, org, channels[0], membersTTL)
 	if err != nil {
 		return err
 	}
-	for _, id := range added {
-		if !slices.Contains(members, id) {
-			return fmt.Errorf("%s: %w", id, ErrNotInChannel)
+	stranger := func(id string) bool { return !slices.Contains(members, id) }
+	if slices.ContainsFunc(added, stranger) {
+		if members, err = d.channelMembers(ctx, org, channels[0], membersFresh); err != nil {
+			return err
 		}
 	}
-	users, _, err := d.peopleOf(ctx, org, added)
+	if i := slices.IndexFunc(added, stranger); i >= 0 {
+		return fmt.Errorf("%s: %w", added[i], ErrNotInChannel)
+	}
+	users, loading, err := d.peopleOf(ctx, org, added, -d.roster(org).extra())
 	if err != nil {
 		return err
 	}
@@ -684,6 +690,9 @@ func (d *PeopleDesk) known(ctx context.Context, org Org, conversation, perm stri
 		if users[id].Outside {
 			return fmt.Errorf("%w: %s is not a person of the workspace", ErrBadInput, id)
 		}
+	}
+	if loading {
+		return ErrNamesLoading
 	}
 	return nil
 }

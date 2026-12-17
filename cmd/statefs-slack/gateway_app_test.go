@@ -240,6 +240,9 @@ func newTestAPIWithApp(t *testing.T, directory string, sa *slackApp) *testAPI {
 func TestGatewayAPIRefusesNegativeProxyHops(t *testing.T) {
 	var out, errb bytes.Buffer
 	t.Setenv(envDirectory, "http://directory.example")
+	if err := run(context.Background(), []string{"gateway", "api", "--slack-names-per-minute", "0"}, &out, &errb); err == nil || !strings.Contains(err.Error(), "--slack-names-per-minute") {
+		t.Errorf("no names in a minute = %v", err)
+	}
 	err := run(context.Background(), []string{"gateway", "api", "--trusted-proxy-hops", "-1"}, &out, &errb)
 	if err == nil || !strings.Contains(err.Error(), "--trusted-proxy-hops") {
 		t.Fatalf("a negative hop count: %v", err)

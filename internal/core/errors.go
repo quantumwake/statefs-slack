@@ -67,7 +67,7 @@ var (
 	// ErrNotInChannel: a selected person is not in the Slack channel of the
 	// link.
 	ErrNotInChannel = errors.New("not in the Slack channel of the link")
-	// ErrNamesLoading: a search found nobody, and the names of a large
-	// channel are still being read.
+	// ErrNamesLoading: the names that the answer needs are still being read
+	// (a large channel).
 	ErrNamesLoading = errors.New("the names of the channel are still being read")
 )
