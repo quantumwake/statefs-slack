@@ -1,6 +1,8 @@
 package main
 
 import (
+	"errors"
+	"net/url"
 	"os"
 	"reflect"
 	"slices"
@@ -8,6 +10,8 @@ import (
 	"testing"
 
 	"gopkg.in/yaml.v3"
+
+	"github.com/quantumwake/statefs-slack/internal/adapter/gatewayhttp"
 )
 
 // The manifest of the statefs Slack app says what the gateway expects: the
@@ -126,5 +130,29 @@ func TestBothManifestsGiveTheSameApp(t *testing.T) {
 	}
 	if commands := own["features"].(map[string]any)["slash_commands"].([]any); len(commands) != 1 {
 		t.Errorf("the app of one's own has the commands %v", commands)
+	}
+}
+
+// The link that creates the app has the whole manifest, without its
+// comments.
+func TestTheCreateLinkHasTheManifestWithoutComments(t *testing.T) {
+	u, err := url.Parse(gatewayhttp.Description().Advanced.Create.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sent := u.Query().Get("manifest_yaml")
+	file, err := os.ReadFile("../../deploy/slack-app-manifest.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got, want map[string]any
+	if err := errors.Join(yaml.Unmarshal([]byte(sent), &got), yaml.Unmarshal(file, &want)); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("the link creates another app:\n%v\nwant\n%v", got, want)
+	}
+	if strings.Contains(sent, "# ") || len(u.String()) > 2944 {
+		t.Errorf("the link has %d characters:\n%s", len(u.String()), sent)
 	}
 }

@@ -6,14 +6,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
-
-	"gopkg.in/yaml.v3"
 
 	"github.com/quantumwake/statefs-slack/internal/adapter/gatewayhttp"
 	"github.com/quantumwake/statefs-slack/internal/core"
@@ -521,29 +518,5 @@ func TestSlackAsksToWait(t *testing.T) {
 		if r.header.Get("Retry-After") != "9" {
 			t.Errorf("Retry-After = %q", r.header.Get("Retry-After"))
 		}
-	}
-}
-
-// The link that creates the app has the whole manifest, without its
-// comments.
-func TestTheCreateLinkHasTheManifestWithoutComments(t *testing.T) {
-	u, err := url.Parse(gatewayhttp.Description().Advanced.Create.URL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sent := u.Query().Get("manifest_yaml")
-	file, err := os.ReadFile("manifest.yaml")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var got, want map[string]any
-	if err := errors.Join(yaml.Unmarshal([]byte(sent), &got), yaml.Unmarshal(file, &want)); err != nil {
-		t.Fatal(err)
-	}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("the link creates another app:\n%v\nwant\n%v", got, want)
-	}
-	if strings.Contains(sent, "# ") || len(u.String()) > 2944 {
-		t.Errorf("the link has %d characters:\n%s", len(u.String()), sent)
 	}
 }
