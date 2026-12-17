@@ -201,6 +201,10 @@ func (o *Outbound) one(ctx context.Context, l Link, p Post) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("post %s to %s: %w", p.EventID, l.Channel, err)
 	}
+	// Slack has the message: the journal must hold it, also when the bridge
+	// stops now.
+	ctx, cancel := settle(ctx)
+	defer cancel()
 	if dropped {
 		// Slack refused it twice: log it, count it and go on. No pair.
 		o.cfg.Observe.tell(l, ObsRejected)
@@ -261,6 +265,17 @@ func (o *Outbound) flush(ctx context.Context, l Link) error {
 	return nil
 }
 
+// settleFor bounds a step that a stop must not cut in two.
+const settleFor = 10 * time.Second
+
+// settle answers a context that a stop of the bridge does not end. Posting a
+// message and writing that it was posted go together: a bridge stops each
+// time that a link changes, and the next one sends again what the journal
+// does not hold.
+func settle(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), settleFor)
+}
+
 // send posts one message. A 429 waits for Retry-After and posts the same
 // message again. A message Slack refuses for good is sent once more as
 // plain text; when that fails too, send answers dropped.
@@ -271,7 +286,12 @@ func (o *Outbound) send(ctx context.Context, l Link, m OutMessage) (ts string, d
 		if err := o.pace(ctx, m.Channel); err != nil {
 			return "", false, err
 		}
-		ts, err := o.slack.Post(ctx, m)
+		if err := ctx.Err(); err != nil {
+			return "", false, err
+		}
+		post, cancel := settle(ctx)
+		ts, err := o.slack.Post(post, m)
+		cancel()
 		o.mark(m.Channel)
 		switch {
 		case err == nil:

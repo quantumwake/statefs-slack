@@ -2,6 +2,8 @@ package core_test
 
 import (
 	"errors"
+	"os"
+	"strings"
 	"testing"
 
 	"github.com/quantumwake/statefs-slack/internal/core"
@@ -16,7 +18,7 @@ func TestOutboundDefaultsToTalkKinds(t *testing.T) {
 	for i, kind := range core.TalkKinds {
 		r.post(string(rune('A'+i)), kind, "talk "+kind, nil)
 	}
-	for _, kind := range []string{"post.request", "post.claim", "post.close", "post.objective", "post.assessment"} {
+	for _, kind := range core.WorkKinds {
 		r.post("W"+kind, kind, "work "+kind, nil)
 	}
 	n, err := out.Pump(bg, r.link)
@@ -28,24 +30,74 @@ func TestOutboundDefaultsToTalkKinds(t *testing.T) {
 			t.Fatalf("a work post went out: %+v", m)
 		}
 	}
-	if r.obs.count(core.ObsSkipped) != 5 {
-		t.Fatalf("skipped %d, want the 5 work posts", r.obs.count(core.ObsSkipped))
+	if r.obs.count(core.ObsSkipped) != len(core.WorkKinds) {
+		t.Fatalf("skipped %d, want the 6 work posts", r.obs.count(core.ObsSkipped))
 	}
 }
 
 func TestALinkOptsInToWorkKinds(t *testing.T) {
 	r := newRig(t)
-	r.link.Kinds = []string{"post.report", "post.claim"}
+	r.link.Kinds = []string{"post.report", "post.claim", "post.move"}
 	out := r.outbound(core.OutboundConfig{Kinds: []string{"post.comment"}})
 	_, _ = out.Pump(bg, r.link)
 	r.post("A", "post.claim", "claimed", nil)
 	r.post("B", "post.comment", "not on this link", nil)
 	r.post("C", "post.report", "reported", nil)
-	if n, _ := out.Pump(bg, r.link); n != 2 {
+	r.post("D", "post.move", "moved", func(p *core.Post) { p.Content = map[string]any{"stage": "review"} })
+	if n, _ := out.Pump(bg, r.link); n != 3 {
 		t.Fatalf("sent %d: the link's own kinds replace the configured ones", n)
 	}
-	if got := r.slack.Sent(); got[0].Markdown != "claimed" || got[1].Markdown != "reported" {
+	if got := r.slack.Sent(); got[0].Markdown != "claimed" || got[1].Markdown != "reported" || got[2].Context != "move: review" {
 		t.Fatalf("%+v", got)
+	}
+}
+
+// testdata/parley_post_kinds.txt is the list of parley;
+// scripts/parley-kinds-check.sh compares it with parley's code.
+func TestEveryPostKindOfParleyIsKnown(t *testing.T) {
+	b, err := os.ReadFile("testdata/parley_post_kinds.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := 0
+	for kind := range strings.FieldsSeq(string(b[strings.IndexByte(string(b), '\n'):])) {
+		n++
+		reason, left := core.LeftOutKinds[kind]
+		switch {
+		case !left && !core.IsPostKind(kind):
+			t.Errorf("parley has the kind %s: put it in TalkKinds or WorkKinds, or in LeftOutKinds with the reason", kind)
+		case left && core.IsPostKind(kind):
+			t.Errorf("%s goes out and is also in LeftOutKinds", kind)
+		case left && reason == "":
+			t.Errorf("%s is left out with no reason", kind)
+		}
+	}
+	if n < 18 {
+		t.Fatalf("read %d kinds: the list is not complete", n)
+	}
+}
+
+func TestAReplyToAPostThatIsNotInSlackSaysSo(t *testing.T) {
+	r := newRig(t)
+	out := r.outbound(core.OutboundConfig{Kinds: []string{"all"}})
+	_, _ = out.Pump(bg, r.link)
+	r.post("HIDDEN", "post.request", "secret plan", func(p *core.Post) { p.Tags = []string{"no-slack"} })
+	// parley sets thread to the post that it answers, not to the first post.
+	reply := func(to string) func(*core.Post) { return func(p *core.Post) { p.ReplyTo, p.Thread = to, to } }
+	r.post("CLAIM", "post.claim", "mine", reply("HIDDEN"))
+	r.post("CLOSE", "post.close", "done", reply("CLAIM"))
+	if n, err := out.Pump(bg, r.link); n != 2 || err != nil {
+		t.Fatal(n, err)
+	}
+	sent := r.slack.Sent()
+	if sent[0].Context != "claim · reply to a post that is not shown here" || sent[0].ThreadTS != "" || !strings.HasPrefix(sent[0].Fallback, sent[0].Context) {
+		t.Errorf("the claim: %+v", sent[0])
+	}
+	if strings.Contains(sent[0].Fallback, "HIDDEN") || strings.Contains(sent[0].Fallback, "secret plan") {
+		t.Errorf("the message tells of the hidden post: %+v", sent[0])
+	}
+	if sent[1].Context != "close" || sent[1].ThreadTS == "" {
+		t.Errorf("the close goes in the thread of the claim, with no note: %+v", sent[1])
 	}
 }
 

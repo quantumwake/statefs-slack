@@ -39,7 +39,7 @@ slack:
 # Required. One link per public conversation: the conversation's display
 # name in the tenant, and the Slack channel's id. Each side is in at most
 # one link. A link may set its own kinds to opt in to work kinds (request,
-# claim, close, objective, assessment), which stay out of Slack by default.
+# claim, move, close, objective, assessment), which stay out of Slack by default.
 # Example:
 #   links:
 #     - conversation: statefs

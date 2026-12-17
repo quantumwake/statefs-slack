@@ -63,7 +63,7 @@ The same with a values file: `helm install ss deploy/chart -n statefs-slack -f m
 
 `statefs.directory` and at least one link are required; `helm install` fails with a message when they are missing. Before the Deployment starts, the enroll Job makes a key, enrolls it with the URL, and stores the identity file in the Secret `statefs-slack-identity`. It does nothing when that Secret already holds an identity. After it succeeds, delete the URL Secret.
 
-A link may set `kinds` to opt in to work kinds, which stay out of Slack by default:
+A link may set `kinds` to opt in to work kinds, which stay out of Slack by default (request, claim, move, close, objective, assessment):
 
 ```yaml
 links:

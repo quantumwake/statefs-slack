@@ -38,7 +38,7 @@ func TestRenderEachKind(t *testing.T) {
 	kinds := map[string]string{
 		"post.question": "question", "post.answer": "answer", "post.comment": "comment",
 		"post.report": "report", "post.artifact": "artifact", "post.status": "status",
-		"post.request": "request", "post.claim": "claim", "post.close": "close",
+		"post.request": "request", "post.claim": "claim", "post.close": "close", "post.move": "move",
 		"post.objective": "objective", "post.assessment": "assessment",
 	}
 	for kind, label := range kinds {
@@ -79,6 +79,7 @@ func TestRenderContextLine(t *testing.T) {
 		{core.Post{Kind: "post.close", Content: map[string]any{"outcome": "resolved"}}, "close: resolved"},
 		{core.Post{Kind: "post.status", Content: map[string]any{"stage": "review", "outcome": "ok"}, To: "x"}, "status: review: ok → @x"},
 		{core.Post{Kind: "post.close", Content: map[string]any{"outcome": 3}}, "close"},
+		{core.Post{Kind: "post.move", Content: map[string]any{"stage": "review"}}, "move: review"},
 	}
 	for _, c := range cases {
 		c.p.Text = "t"

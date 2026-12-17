@@ -56,6 +56,59 @@ func TestAddLinkRefusesAConversationMismatch(t *testing.T) {
 	}
 }
 
+// An admin changes the kinds of a link: the same pair with another list. It
+// works also for a link that has no conversation id, and GET /v1/slack shows
+// the list.
+func TestAddLinkAgainChangesItsKinds(t *testing.T) {
+	for _, id := range []string{"", "ns-0001"} {
+		t.Run("id "+id, func(t *testing.T) {
+			a := newAPI(t, nil)
+			a.connect(t, "admin-a", "xoxb-a", "xapp-a")
+			post := func(kinds string) {
+				t.Helper()
+				a.worker(t, "talk", core.LinkRunning, "")
+				r := a.call(t, "POST", "/v1/slack/links", "admin-a", `{"conversation":"talk","conversation_id":"`+id+`","channel":"C1","kinds":`+kinds+`}`)
+				if m := r.json(t); r.status != 200 || m["state"] != "running" {
+					t.Fatalf("kinds %s: %d %s", kinds, r.status, r.body)
+				}
+			}
+			for _, kinds := range []string{`[]`, `["post.question","post.claim","post.move"]`, `[]`} {
+				post(kinds)
+				var st struct {
+					Links []struct {
+						ConversationID string          `json:"conversation_id"`
+						Kinds          json.RawMessage `json:"kinds"`
+					} `json:"links"`
+				}
+				if err := json.Unmarshal(a.call(t, "GET", "/v1/slack", "admin-a", "").body, &st); err != nil {
+					t.Fatal(err)
+				}
+				if len(st.Links) != 1 || string(st.Links[0].Kinds) != kinds || st.Links[0].ConversationID != id {
+					t.Fatalf("want the kinds %s: %+v", kinds, st.Links)
+				}
+			}
+			wantError(t, a.call(t, "POST", "/v1/slack/links", "admin-a", `{"conversation":"talk","conversation_id":"`+id+`","channel":"C1","kinds":["post.decision"]}`), 400, "bad_request")
+		})
+	}
+}
+
+// The statefs channel of a link got another name. Other kinds do not remove
+// the link: its permissions would go with it.
+func TestOtherKindsDoNotRemoveALinkWithAMismatch(t *testing.T) {
+	a := newAPI(t, nil)
+	a.connect(t, "admin-a", "xoxb-a", "xapp-a")
+	a.worker(t, "talk", core.LinkRunning, "")
+	a.call(t, "POST", "/v1/slack/links", "admin-a", `{"conversation":"talk","conversation_id":"ns-0001","channel":"C1"}`)
+	a.worker(t, "talk", core.LinkRefused, "conversation_mismatch")
+	r := a.call(t, "POST", "/v1/slack/links", "admin-a", `{"conversation":"talk","conversation_id":"ns-0001","channel":"C1","kinds":["post.claim"]}`)
+	if m := r.json(t); r.status != 200 || m["state"] != "refused" || m["reason"] != "conversation_mismatch" {
+		t.Fatalf("%d %s", r.status, r.body)
+	}
+	if links, _ := a.orgs.Links(context.Background(), "ta"); len(links) != 1 {
+		t.Fatalf("the link is gone: %+v", links)
+	}
+}
+
 func TestPluginLinkAddSendsTheConversationID(t *testing.T) {
 	a := newAPI(t, nil)
 	var p struct {
