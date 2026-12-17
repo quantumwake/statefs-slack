@@ -47,6 +47,14 @@ It gets two new things:
 
 **The Slack component** has everything that a person reads about Slack: Add to Slack, "use your own Slack app" with its steps, the links, the people, the permissions, and the page of `/statefs connect`.
 
+**The types of posts of a link.** In the configuration of the plugin, each linked channel has a list of the types of posts, with a checkbox for each one. It decides what goes from statefs to Slack. What comes in from Slack is decided by the permissions, and not here.
+
+- The list is `kinds` of the link ([SPEC](SPEC.md) §4.2). The gateway has it already. An empty list means the default: questions, answers, comments, reports, artifacts and statuses. So the component does not let an admin turn everything off.
+- A change is `POST /v1/slack/links` with the stored `conversation`, `conversation_id` and `channel`, and the new `kinds`. The permissions stay. Another `conversation_id` makes it a new link with no permissions, so the component sends the stored one, also when it is empty.
+- With questions off, no question goes to Slack, and no buttons for an approval. The component says so next to the checkbox, because an agent can then wait for an answer that nobody sees.
+
+This part does not wait for the rest of this spec.
+
 ## 2. What the gateway sends
 
 `GET /v1/plugin`, version 4. It has no text for a person.
