@@ -120,7 +120,7 @@ The gateway sends a code, and the Slack component has the text. These are the co
 
 ## 4. Order of work
 
-No step breaks a home or a gateway that runs.
+Deployed in this order, no step breaks a home or a gateway that runs. Steps 2 and 3 each need a minimum version on the other side, as the notes below say.
 
 | Step | Where | What | Needs |
 |---|---|---|---|
