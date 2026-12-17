@@ -3,6 +3,7 @@ package gatewayhttp_test
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 
@@ -89,6 +90,32 @@ func TestAddLinkAgainChangesItsKinds(t *testing.T) {
 			}
 			wantError(t, a.call(t, "POST", "/v1/slack/links", "admin-a", `{"conversation":"talk","conversation_id":"`+id+`","channel":"C1","kinds":["post.decision"]}`), 400, "bad_request")
 		})
+	}
+}
+
+// A page offers the kinds of the description: the gateway takes each of them,
+// and the list of all of them.
+func TestThePluginSaysWhichKindsALinkCanSelect(t *testing.T) {
+	a := newAPI(t, nil)
+	var p struct {
+		Version int      `json:"version"`
+		Out     []string `json:"out_kinds"`
+		Default []string `json:"out_kinds_default"`
+	}
+	if err := json.Unmarshal(a.call(t, "GET", "/v1/plugin", "", "").body, &p); err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Out) != 12 || !slices.Contains(p.Out, "post.move") || slices.Contains(p.Out, "post.decision") || p.Version != 3 {
+		t.Fatalf("version %d, out_kinds %v", p.Version, p.Out)
+	}
+	if !slices.Equal(p.Default, core.TalkKinds) || !slices.Equal(p.Out[:len(p.Default)], p.Default) {
+		t.Fatalf("out_kinds_default %v, out_kinds %v", p.Default, p.Out)
+	}
+	a.connect(t, "admin-a", "xoxb-a", "xapp-a")
+	a.worker(t, "talk", core.LinkRunning, "")
+	kinds, _ := json.Marshal(p.Out)
+	if r := a.call(t, "POST", "/v1/slack/links", "admin-a", `{"conversation":"talk","channel":"C1","kinds":`+string(kinds)+`}`); r.status != 200 {
+		t.Fatalf("every offered kind: %d %s", r.status, r.body)
 	}
 }
 
