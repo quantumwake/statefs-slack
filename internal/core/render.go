@@ -2,6 +2,7 @@ package core
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -18,25 +19,31 @@ const (
 // SourceBridge is the source of every post the bridge writes.
 const SourceBridge = "statefs-slack"
 
-// postKinds are the kinds of a post (parley event.IsPost). Agent logs,
-// meta rows and catalog rows are not posts, and never leave.
-var postKinds = map[string]bool{
-	"post.question": true, "post.answer": true, "post.comment": true,
-	"post.report": true, "post.artifact": true, "post.status": true,
-	"post.request": true, "post.claim": true, "post.close": true,
-	"post.objective": true, "post.assessment": true,
-}
-
 // TalkKinds are the post kinds that go out by default (SPEC §4.2 step 4).
-// The work kinds (request, claim, close, objective, assessment) are
-// operational orders; a link takes them only when it opts in.
 var TalkKinds = []string{
 	"post.question", "post.answer", "post.comment", "post.report", "post.artifact", "post.status",
 }
 
-// IsPostKind tells if kind is the kind of a post. An ask kind is one, also
-// when this version does not know it: the person must see that an agent asks.
-func IsPostKind(kind string) bool { return postKinds[kind] || IsAskKind(kind) }
+// WorkKinds are operational orders: a link takes them only when it opts in.
+var WorkKinds = []string{
+	"post.request", "post.claim", "post.move", "post.close", "post.objective", "post.assessment",
+}
+
+// LeftOutKinds are the post kinds of parley that no link can take, each with
+// the reason. A test fails when parley has a kind that is in none of the
+// three lists: without it, a new kind would stay out of Slack unseen.
+var LeftOutKinds = map[string]string{
+	kindDecision: "only a Slack gateway writes it, for a click that Slack shows already; one from another writer is not a decision",
+	kindInstruct: "only a Slack gateway writes it, for a message that is in Slack already; one from another writer is not an instruction",
+}
+
+// IsPostKind tells if kind is the kind of a post that a link can take. An ask
+// kind is one, also when this version does not know it: the person must see
+// that an agent asks. Agent logs, meta rows and catalog rows are not posts,
+// and never leave.
+func IsPostKind(kind string) bool {
+	return slices.Contains(TalkKinds, kind) || slices.Contains(WorkKinds, kind) || IsAskKind(kind)
+}
 
 // Limits of the Slack messages (SPEC §4.2).
 const (
@@ -81,9 +88,13 @@ func Render(p Post, l Link, pairs PairLookup, maxBytes int) (OutMessage, bool) {
 	if line := needsLine(p); approval && line != "" {
 		ctx = line + " · " + ctx
 	}
+	thread := threadOf(p, l, pairs)
+	if thread == "" && p.ReplyTo != "" && p.ReplyTo != p.EventID {
+		ctx += " · " + noteNoParent
+	}
 	m := OutMessage{
 		Channel:   l.Channel,
-		ThreadTS:  threadOf(p, l, pairs),
+		ThreadTS:  thread,
 		Username:  username(p),
 		IconEmoji: iconPerson,
 		Context:   ctx,
@@ -99,6 +110,14 @@ func Render(p Post, l Link, pairs PairLookup, maxBytes int) (OutMessage, bool) {
 	}
 	return m, true
 }
+
+// noteNoParent is for a reply whose parent has no pair: the link did not carry
+// it, it is from before the link, its pair is too old, or it was held back
+// (no-slack, a secret). The reply stands alone in the channel, and the reader
+// must know that something came before it. It does not say which, nor why it is
+// not here: the parent can be a post that must not show, and an old parent can
+// be further up in the channel.
+const noteNoParent = "reply to an earlier post"
 
 // needsLine says what a question needs, in the words of statefs. A usual
 // question has no line. A needs that statefs does not know is said too: it

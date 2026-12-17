@@ -38,7 +38,7 @@ func TestRenderEachKind(t *testing.T) {
 	kinds := map[string]string{
 		"post.question": "question", "post.answer": "answer", "post.comment": "comment",
 		"post.report": "report", "post.artifact": "artifact", "post.status": "status",
-		"post.request": "request", "post.claim": "claim", "post.close": "close",
+		"post.request": "request", "post.claim": "claim", "post.close": "close", "post.move": "move",
 		"post.objective": "objective", "post.assessment": "assessment",
 	}
 	for kind, label := range kinds {
@@ -79,6 +79,7 @@ func TestRenderContextLine(t *testing.T) {
 		{core.Post{Kind: "post.close", Content: map[string]any{"outcome": "resolved"}}, "close: resolved"},
 		{core.Post{Kind: "post.status", Content: map[string]any{"stage": "review", "outcome": "ok"}, To: "x"}, "status: review: ok → @x"},
 		{core.Post{Kind: "post.close", Content: map[string]any{"outcome": 3}}, "close"},
+		{core.Post{Kind: "post.move", Content: map[string]any{"stage": "review"}}, "move: review"},
 	}
 	for _, c := range cases {
 		c.p.Text = "t"
@@ -153,6 +154,7 @@ func TestRenderThreads(t *testing.T) {
 		{"no pair", core.Post{EventID: "n", ReplyTo: "unknown", Thread: "unknown"}, ""},
 		{"a pair in another channel", core.Post{EventID: "n", ReplyTo: "other"}, ""},
 		{"its own thread", core.Post{EventID: "n", Thread: "n"}, ""},
+		{"a reply to itself", core.Post{EventID: "n", ReplyTo: "n"}, ""},
 		{"none", core.Post{EventID: "n"}, ""},
 	}
 	for _, c := range cases {
@@ -160,6 +162,10 @@ func TestRenderThreads(t *testing.T) {
 		m, _ := core.Render(c.p, link, ps, 100)
 		if m.ThreadTS != c.want {
 			t.Errorf("%s: thread %q, want %q", c.name, m.ThreadTS, c.want)
+		}
+		note := c.want == "" && c.p.ReplyTo != "" && c.p.ReplyTo != c.p.EventID
+		if got := strings.Contains(m.Context, "reply to an earlier post"); got != note {
+			t.Errorf("%s: the context is %q, want the note: %v", c.name, m.Context, note)
 		}
 	}
 }

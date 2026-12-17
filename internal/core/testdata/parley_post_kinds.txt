@@ -1,0 +1,19 @@
+# The post kinds of parley (pkg/event/event.go). scripts/parley-kinds-check.sh compares them.
+post.answer
+post.artifact
+post.ask_approval
+post.ask_delete
+post.ask_merge
+post.ask_release
+post.assessment
+post.claim
+post.close
+post.comment
+post.decision
+post.instruct
+post.move
+post.objective
+post.question
+post.report
+post.request
+post.status

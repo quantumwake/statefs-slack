@@ -216,6 +216,14 @@ func People(t *testing.T, newEnv func(t *testing.T) PeopleEnv) {
 		if s := talk(t, e); s.Mode != core.TalkSelected {
 			t.Fatalf("the same link again, or its state, ended the setting: %+v", s)
 		}
+		kinds := same
+		kinds.Kinds = []string{"post.claim", "post.move"}
+		if err := e.O.PutLink(ctx(t), kinds); err != nil {
+			t.Fatal(err)
+		}
+		if s := talk(t, e); s.Mode != core.TalkSelected || len(s.People) != 1 {
+			t.Fatalf("other kinds on the link ended the setting: %+v", s)
+		}
 		channel, conversation := same, same
 		channel.Channel, conversation.ConversationID = "C2", "another"
 		for name, change := range map[string]func() error{

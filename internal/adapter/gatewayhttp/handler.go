@@ -457,19 +457,29 @@ func (h *Handler) addLink(w http.ResponseWriter, r *http.Request, who core.Princ
 	if !h.decode(w, r, &req) {
 		return
 	}
+	before, err := h.links.Status(r.Context(), who.Tenant)
+	if err != nil {
+		h.internal(w, err)
+		return
+	}
 	rec, err := h.links.AddByID(r.Context(), who, req.Conversation, req.ConversationID, req.Channel, req.Kinds)
 	if h.slackError(w, err) {
 		return
 	}
+	// The same pair again, with other kinds: the link can have permissions,
+	// which end when it is removed. So it stays, also when it is refused.
+	changed := slices.ContainsFunc(before.Links, func(l core.LinkRecord) bool {
+		return l.Conversation == rec.Conversation && l.ConversationID == rec.ConversationID && l.Channel == rec.Channel
+	})
 	wait, cancel := context.WithTimeout(r.Context(), h.cfg.LinkWait+time.Second)
 	defer cancel()
 	got, err := h.links.AwaitLink(wait, who.Tenant, rec.Conversation, h.cfg.LinkWait)
 	if err != nil {
 		got = rec // the link is stored; its state will show in GET /v1/slack
 	}
-	if got.State == core.LinkRefused && got.Reason == core.Reason(core.ErrConversationMismatch) {
-		// The id that home sent is of a channel with another name: the
-		// link can never run, and is not kept.
+	if !changed && got.State == core.LinkRefused && got.Reason == core.Reason(core.ErrConversationMismatch) {
+		// The id that home sent is of a channel with another name: a new
+		// link with it can never run, and is not kept.
 		if err := h.links.Remove(r.Context(), who, rec.Conversation); err != nil {
 			h.internal(w, err)
 			return

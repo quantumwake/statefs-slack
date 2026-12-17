@@ -94,8 +94,13 @@ func (o *Outbound) wants(l Link, kind string) bool {
 // The first pass of a link only sets the cursor at the head of the
 // conversation: history from before the first start is not copied (SPEC
 // §4.1).
+//
+// A stop (the end of ctx) ends the pass at the next post, but not between a
+// message and its journal row: see settle.
 func (o *Outbound) Pump(ctx context.Context, l Link) (sent int, err error) {
-	if err := o.flush(ctx, l); err != nil {
+	keep, cancel := settle(ctx)
+	defer cancel()
+	if err := o.flush(keep, l); err != nil {
 		return 0, err
 	}
 	cursor, ok := o.cfg.State.OutCursor(l)
@@ -113,9 +118,9 @@ func (o *Outbound) Pump(ctx context.Context, l Link) (sent int, err error) {
 		}
 
 		for _, p := range posts {
-			did, err := o.one(ctx, l, p)
+			did, err := o.one(ctx, keep, l, p)
 			if err != nil {
-				o.advance(ctx, l, p.Position) // the rows skipped before p
+				o.advance(keep, l, p.Position) // the rows skipped before p
 				return sent, err
 			}
 			if did {
@@ -123,7 +128,7 @@ func (o *Outbound) Pump(ctx context.Context, l Link) (sent int, err error) {
 			}
 			cursor = p.Position + 1
 		}
-		if err := o.advance(ctx, l, cursor); err != nil {
+		if err := o.advance(keep, l, cursor); err != nil {
 			return sent, err
 		}
 	}
@@ -156,8 +161,9 @@ func (o *Outbound) record(ctx context.Context, l Link, cursor int64) error {
 	return nil
 }
 
-// one handles one row. It answers true when a message went to Slack.
-func (o *Outbound) one(ctx context.Context, l Link, p Post) (bool, error) {
+// one handles one row. It answers true when a message went to Slack. keep is
+// the context of settle, for what a stop must not cut.
+func (o *Outbound) one(ctx, keep context.Context, l Link, p Post) (bool, error) {
 	own := IsOwnRow(p, o.cfg.Identity)
 	// A later row with a known id is a duplicate: the id is the writer's
 	// choice. Every row is noted, also one that is never shown.
@@ -197,14 +203,14 @@ func (o *Outbound) one(ctx context.Context, l Link, p Post) (bool, error) {
 		return false, nil
 	}
 
-	ts, dropped, err := o.send(ctx, l, m)
+	ts, dropped, err := o.send(ctx, keep, l, m)
 	if err != nil {
 		return false, fmt.Errorf("post %s to %s: %w", p.EventID, l.Channel, err)
 	}
 	if dropped {
 		// Slack refused it twice: log it, count it and go on. No pair.
 		o.cfg.Observe.tell(l, ObsRejected)
-		return false, o.recordSent(ctx, l, JournalEntry{Type: EntryOut, Conversation: l.Conversation, Channel: l.Channel, Position: p.Position + 1})
+		return false, o.recordSent(keep, l, JournalEntry{Type: EntryOut, Conversation: l.Conversation, Channel: l.Channel, Position: p.Position + 1})
 	}
 
 	pair := Pair{
@@ -216,7 +222,7 @@ func (o *Outbound) one(ctx context.Context, l Link, p Post) (bool, error) {
 	}
 	o.cfg.State.Add(pair)
 	o.cfg.Observe.tell(l, ObsSent)
-	err = o.recordSent(ctx, l,
+	err = o.recordSent(keep, l,
 		pairEntry(pair),
 		JournalEntry{Type: EntryOut, Conversation: l.Conversation, Channel: l.Channel, Position: p.Position + 1},
 	)
@@ -261,17 +267,41 @@ func (o *Outbound) flush(ctx context.Context, l Link) error {
 	return nil
 }
 
+// settleFor is how long after a stop a pass may still finish its post and its
+// journal rows. It is less than the StopTimeout of the Supervisor and the
+// grace period of Kubernetes (30 s each).
+const settleFor = 20 * time.Second
+
+// settle answers a context that ends settleFor after ctx ends, and has no
+// deadline before that. A bridge stops each time that a link changes, and the
+// next one reads the journal only: a message with no row would go out again,
+// and a post that was left out could go out with the new kinds of the link.
+func settle(ctx context.Context) (context.Context, context.CancelFunc) {
+	keep, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stop := context.AfterFunc(ctx, func() {
+		select {
+		case <-time.After(settleFor):
+			cancel()
+		case <-keep.Done():
+		}
+	})
+	return keep, func() { stop(); cancel() }
+}
+
 // send posts one message. A 429 waits for Retry-After and posts the same
 // message again. A message Slack refuses for good is sent once more as
 // plain text; when that fails too, send answers dropped.
-func (o *Outbound) send(ctx context.Context, l Link, m OutMessage) (ts string, dropped bool, err error) {
+func (o *Outbound) send(ctx, keep context.Context, l Link, m OutMessage) (ts string, dropped bool, err error) {
 	plain := false
 	limited := 0
 	for {
 		if err := o.pace(ctx, m.Channel); err != nil {
 			return "", false, err
 		}
-		ts, err := o.slack.Post(ctx, m)
+		if err := ctx.Err(); err != nil {
+			return "", false, err
+		}
+		ts, err := o.slack.Post(keep, m)
 		o.mark(m.Channel)
 		switch {
 		case err == nil:

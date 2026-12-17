@@ -41,6 +41,14 @@ type Plugin struct {
 	State       Action          `json:"state"`
 	Choices     []Action        `json:"choices"`
 	LinkActions map[string]Link `json:"link_actions"`
+	// OutKinds are the kinds of posts that a link can select in its "kinds",
+	// and OutKindsDefault the ones of a link with an empty list. A question
+	// kind (post.ask_...) is not in them: it follows post.question. A page
+	// offers only these kinds, because the gateway refuses a list with a
+	// kind that it does not know. The default is the one of the worker, which
+	// has no option for it; with an option, this field must follow it.
+	OutKinds        []string `json:"out_kinds"`
+	OutKindsDefault []string `json:"out_kinds_default"`
 	// People and LinkPermissions are "talk to agents" (docs/SPEC-0005,
 	// docs/api-talk-to-agents.md): the people who connected their account,
 	// and who may do what through a link. The handler leaves them out when
@@ -291,7 +299,9 @@ func Description() Plugin {
 				"mint a new enrollment URL for it as yourself, and send the URL with the member's username. " +
 				"The new key makes you the one that the connection depends on. The old key is revoked when the directory lets your token do it (old_key_revoked in the answer).",
 		},
-		Disconnect: Action{Name: "disconnect", Label: "Disconnect", Method: "DELETE", Path: "/v1/slack", Confirm: "This ends every link and deletes the stored Slack tokens."},
+		Disconnect:      Action{Name: "disconnect", Label: "Disconnect", Method: "DELETE", Path: "/v1/slack", Confirm: "This ends every link and deletes the stored Slack tokens."},
+		OutKinds:        slices.Concat(core.TalkKinds, core.WorkKinds),
+		OutKindsDefault: slices.Clone(core.TalkKinds),
 		States: map[string]StateWord{
 			"connected":    {Label: "Connected", Tone: "ok", Text: "Slack is connected."},
 			"paused":       {Label: "Paused", Tone: "warn", Text: "Slack is paused: {sponsor} has not signed in to statefs for 7 days. Ask them to sign in, or click Reconnect to take it over."},

@@ -47,6 +47,8 @@ jobs:
         run: go test -race -count=2 ./...
       - name: license check (AGPL-3.0 compatible modules; only the Apache-2.0 statefs packages linked)
         run: make license-check
+      - name: the post kinds are the ones of parley (main)
+        run: scripts/parley-kinds-check.sh
       - name: govulncheck (no known vulnerability that the code reaches, in the modules or the standard library)
         run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
       - name: coverage gate
