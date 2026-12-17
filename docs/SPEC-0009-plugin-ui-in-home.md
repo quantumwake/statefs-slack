@@ -75,7 +75,9 @@ This part does not wait for the rest of this spec.
     {"name": "instruct", "kinds": ["post.instruct"], "includes": ["talk", "approve"]},
     {"name": "merge", "kinds": ["post.ask_merge", "post.decision"], "parent": "instruct"}
   ],
-  "grant_kinds": ["post.comment", "post.status", "post.instruct", "post.decision", "post.answer"]
+  "grant_kinds": ["post.comment", "post.status", "post.instruct", "post.decision", "post.answer"],
+  "out_kinds": ["post.question", "post.answer", "post.move"],
+  "out_kinds_default": ["post.question", "post.answer"]
 }
 ```
 
@@ -85,8 +87,9 @@ This part does not wait for the rest of this spec.
 | `member` | The gateway accepts only these names. |
 | `create_app_url` | It holds the manifest of this version of the gateway. home opens it only if it is `https` on `api.slack.com`. |
 | `permissions`, `grant_kinds` | The gateway enforces them ([SPEC-0008](SPEC-0008-slack-rights-to-kinds.md) §5). |
+| `out_kinds`, `out_kinds_default` | The kinds that a link can select, and the ones of an empty list. The gateway refuses a list with a kind that it does not know, so home offers only these. |
 
-The example is short: the real list has all six permissions.
+The example is short: the real lists have all six permissions and all kinds.
 
 **Something that home does not know.** The gateway can be newer than home.
 
