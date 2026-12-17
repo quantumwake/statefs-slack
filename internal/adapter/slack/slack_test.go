@@ -386,7 +386,7 @@ func TestChannelReportsPendingShare(t *testing.T) {
 	if err != nil || !ch.PendingExtShared || ch.ExtShared {
 		t.Fatalf("%+v, %v", ch, err)
 	}
-	if err := core.PublicChannel(ch); !errors.Is(err, core.ErrSharedChannel) {
+	if err := core.LinkableChannel(ch); !errors.Is(err, core.ErrSharedChannel) {
 		t.Fatalf("%v", err)
 	}
 }

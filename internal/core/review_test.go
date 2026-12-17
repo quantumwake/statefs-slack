@@ -159,10 +159,10 @@ func TestInboundWithdrawErrorsAreRetried(t *testing.T) {
 }
 
 func TestPendingSharedChannelsAreRefused(t *testing.T) {
-	if err := core.PublicChannel(core.Channel{Member: true, PendingExtShared: true}); !errors.Is(err, core.ErrSharedChannel) {
+	if err := core.LinkableChannel(core.Channel{Member: true, PendingExtShared: true}); !errors.Is(err, core.ErrSharedChannel) {
 		t.Fatalf("%v", err)
 	}
-	if err := core.PublicChannel(core.Channel{Member: true}); err != nil {
+	if err := core.LinkableChannel(core.Channel{Member: true}); err != nil {
 		t.Fatal(err)
 	}
 }

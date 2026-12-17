@@ -561,9 +561,12 @@ type SlackCheckEnv struct {
 	C        core.SlackCheck
 	Bot, App string
 	Team     core.TeamInfo
-	// Public are the public channels of the workspace; the workspace also
-	// has a private channel and an archived one.
-	Public []core.Channel
+	// In are the channels that the bot is in, a private one too. The
+	// workspace also has Out, a public channel that the bot is not in,
+	// Hidden, a private one that it is not in, and an archived one that it
+	// is in.
+	In          []core.Channel
+	Out, Hidden string
 	// SocketOff turns Socket Mode off for the app.
 	SocketOff func()
 }
@@ -617,25 +620,44 @@ func SlackCheck(t *testing.T, newEnv func(t *testing.T) SlackCheckEnv) {
 			t.Fatalf("Check with Socket Mode off = %v, want ErrSocketModeOff", err)
 		}
 	})
-	t.Run("public channels", func(t *testing.T) {
+	t.Run("the channels of the bot", func(t *testing.T) {
 		e := newEnv(t)
-		got, err := e.C.PublicChannels(ctx(t), e.Bot)
+		got, err := e.C.BotChannels(ctx(t), e.Bot)
 		if err != nil {
 			t.Fatal(err)
 		}
 		slices.SortFunc(got, func(a, b core.Channel) int { return compareStrings(a.ID, b.ID) })
-		want := slices.Clone(e.Public)
+		want := slices.Clone(e.In)
 		slices.SortFunc(want, func(a, b core.Channel) int { return compareStrings(a.ID, b.ID) })
 		if len(got) != len(want) {
-			t.Fatalf("PublicChannels = %+v, want %+v", got, want)
+			t.Fatalf("BotChannels = %+v, want %+v", got, want)
 		}
 		for i := range want {
-			if got[i].ID != want[i].ID || got[i].Name != want[i].Name || got[i].Member != want[i].Member || got[i].Private || got[i].Archived {
+			if got[i].ID != want[i].ID || got[i].Name != want[i].Name || !got[i].Member || got[i].Private != want[i].Private || got[i].Archived {
 				t.Fatalf("channel %d = %+v, want %+v", i, got[i], want[i])
 			}
 		}
-		if _, err := e.C.PublicChannels(ctx(t), "nope"); !errors.Is(err, core.ErrTokenInvalid) {
-			t.Fatalf("PublicChannels(bad bot) = %v, want ErrTokenInvalid", err)
+		if _, err := e.C.BotChannels(ctx(t), "nope"); !errors.Is(err, core.ErrTokenInvalid) {
+			t.Fatalf("BotChannels(bad bot) = %v, want ErrTokenInvalid", err)
+		}
+	})
+	t.Run("one channel", func(t *testing.T) {
+		e := newEnv(t)
+		for _, want := range e.In {
+			if got, err := e.C.Channel(ctx(t), e.Bot, want.ID); err != nil || got != want {
+				t.Fatalf("Channel = %+v, %v; want %+v", got, err, want)
+			}
+		}
+		if got, err := e.C.Channel(ctx(t), e.Bot, e.Out); err != nil || got.ID != e.Out || got.Member {
+			t.Fatalf("a public channel that the bot is not in = %+v, %v", got, err)
+		}
+		for _, id := range []string{e.Hidden, "CNOSUCH"} {
+			if _, err := e.C.Channel(ctx(t), e.Bot, id); !errors.Is(err, core.ErrNotFound) {
+				t.Fatalf("Channel(%s) = %v, want ErrNotFound", id, err)
+			}
+		}
+		if _, err := e.C.Channel(ctx(t), "nope", e.Out); !errors.Is(err, core.ErrTokenInvalid) {
+			t.Fatalf("Channel(bad bot) = %v, want ErrTokenInvalid", err)
 		}
 	})
 }

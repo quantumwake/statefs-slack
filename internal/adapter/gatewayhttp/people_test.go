@@ -107,6 +107,10 @@ func TestConnectAPersonAndLetThemTalk(t *testing.T) {
 	if l := a.call(t, "GET", "/v1/slack/users?q=fox", "admin-a", "").list(t); len(l) != 1 || l[0]["real_name"] != "Sam Fox" || l[0]["member"] != "sam" {
 		t.Fatalf("users: %v", l)
 	}
+	if r := a.call(t, "GET", "/v1/slack/links/talk/users?q=sam", "admin-a", ""); r.json(t)["loading"] != false || !strings.Contains(string(r.body), `"slack_user":"U1"`) {
+		t.Fatalf("users of the link: %s", r.body)
+	}
+	wantError(t, a.call(t, "GET", "/v1/slack/links/nothing/users?q=sam", "admin-a", ""), 404, "link_not_found")
 	if l := a.call(t, "GET", "/v1/slack/users?q=eve", "admin-a", "").list(t); len(l) != 1 || l[0]["member"] != nil {
 		t.Fatalf("users: %v", l)
 	}
@@ -208,6 +212,34 @@ func TestSlackFailuresOfTheSettings(t *testing.T) {
 	}
 	for path, method := range map[string]string{"/v1/slack/people": "GET", "/v1/slack/people/U1": "DELETE", "/v1/slack/users?q=x": "GET", "/v1/slack/links/talk/permissions": "GET"} {
 		wantError(t, a.call(t, method, path, "admin-b", ""), 409, "not_connected")
+	}
+}
+
+// The words of a search and a save that the channel of the link limits.
+func TestTheChannelOfTheLinkLimitsThePeople(t *testing.T) {
+	a := talkAPI(t, nil)
+	a.slack.In = map[string][]string{"C1": {"U1"}}
+	const perms, search = "/v1/slack/links/talk/permissions", "/v1/slack/links/talk/users?q=sam"
+	wantError(t, a.call(t, "PUT", perms, "admin-a", `{"talk":{"mode":"selected","users":[{"slack_user":"U2","member":null}]}}`), 409, "not_in_channel")
+	set := func(change func(*core.FakeSlackPeople)) { a.slack.Set(change) }
+	set(func(f *core.FakeSlackPeople) { f.UserErr = &core.RateLimitError{After: time.Minute} })
+	if r := a.call(t, "GET", search, "admin-a", ""); r.status != 200 || strings.TrimSpace(string(r.body)) != `{"loading":true,"users":[]}` {
+		t.Errorf("a search while names load: %d %s", r.status, r.body)
+	}
+	wantError(t, a.call(t, "GET", "/v1/slack/users?q=sam", "admin-a", ""), 409, "names_loading")
+	set(func(f *core.FakeSlackPeople) { f.UserErr, f.In = nil, map[string][]string{} })
+	a.clock.Advance(6 * time.Minute)
+	wantError(t, a.call(t, "GET", search, "admin-a", ""), 409, "not_member")
+	set(func(f *core.FakeSlackPeople) { f.Err = core.ErrPrivateChannel })
+	wantError(t, a.call(t, "GET", search, "admin-a", ""), 409, "private")
+	p := gatewayhttp.Description()
+	for _, code := range []string{"not_in_channel", "names_loading", "not_member", "private"} {
+		if p.Errors[code] == "" {
+			t.Errorf("home has no words for %s", code)
+		}
+	}
+	if p.LinkPermissions.Search.Path != "/v1/slack/links/{conversation}/users?q={q}" || p.People.Search.Path != "/v1/slack/users?q={q}" {
+		t.Errorf("the searches: %+v, %+v", p.LinkPermissions.Search, p.People.Search)
 	}
 }
 
@@ -471,4 +503,20 @@ func TestTheSubPermissionsAreSetAndKeptByAnOlderPage(t *testing.T) {
 	}
 	wantError(t, a.call(t, "PUT", perms, "admin-a", `{"release":{"mode":"everyone"}}`), 400, "bad_request")
 	wantError(t, a.call(t, "PUT", perms, "member-a", `{"merge":{"mode":"all"}}`), 403, "forbidden")
+}
+
+// When Slack asks to wait, the list of channels and a new link say so, with
+// Slack's time. They are not a failure of the gateway.
+func TestSlackAsksToWait(t *testing.T) {
+	a := talkAPI(t, nil)
+	a.check["ta"].Err = &core.RateLimitError{After: 9 * time.Second}
+	for _, r := range []reply{
+		a.call(t, "GET", "/v1/slack/channels", "admin-a", ""),
+		a.call(t, "POST", "/v1/slack/links", "admin-a", `{"conversation":"new","channel":"C2"}`),
+	} {
+		wantError(t, r, 429, "rate_limited")
+		if r.header.Get("Retry-After") != "9" {
+			t.Errorf("Retry-After = %q", r.header.Get("Retry-After"))
+		}
+	}
 }

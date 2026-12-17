@@ -150,10 +150,15 @@ For each permission, the admin picks **nobody**, **all connected members**, or *
 - home shows who changed a setting, and when.
 - A person without the permission sees a private answer: "You cannot give work to agents in this channel. Ask an admin of acme."
 
-**Search for Slack users.** For "selected members", the admin searches the people of the Slack workspace by name, and selects them. They do not have to know a statefs username.
+**Search for Slack users.** For "selected members", the admin searches the people of the linked Slack channel by name, and selects them. They do not have to know a statefs username.
 
-- home asks the gateway: `GET /v1/slack/users?q=dana` (admin only, as the other routes). The answer has the Slack user id, the name, the picture, and the connected statefs member, if there is one. Bots, deleted users and guests from other workspaces are not in the answer.
-- The gateway reads the list with `users.list`. The `users:read` scope is already there, so no new approval in Slack is necessary. Slack limits this call, so the gateway keeps the list for 10 minutes.
+- home asks the gateway: `GET /v1/slack/links/{conversation}/users?q=dana` (admin only, as the other routes). The answer has the Slack user id, the name, the picture, and the connected statefs member, if there is one. Bots, deleted users and guests from other workspaces are not in the answer.
+- The gateway never lists the people of the workspace (`users.list`): in a large workspace that takes more calls than Slack allows in a minute, and Slack answers 429. It reads the members of the linked channel (`conversations.members`, kept for 5 minutes), and the name of each member one time (`users.info`, kept for 24 hours).
+- It reads at most 80 names in a minute for one workspace, in all replicas of the API together; Slack allows about 100. Each replica takes an equal part (`--slack-names-per-minute`, which the chart sets from `api.replicas`) and keeps its own names. The connected people come first.
+- The background reads the rest of a large channel, at three quarters of that pace. With 2 replicas, a channel of 1,000 people takes about 35 minutes after a start of the gateway, and one of 10,000 about 6 hours. Until then, an answer says `loading: true`: there may be more people.
+- A search for the exact Slack user id does not wait for the others: it reads that one person, also when the minute is spent (10 more in a minute, for all replicas together).
+- After a 429, the gateway asks for no name until the time that Slack gave. A member whom Slack cannot answer for is left out, and asked about again after 5 minutes.
+- A person who is not in the channel cannot be selected (`not_in_channel`), and a person whom Slack did not name yet cannot be either (`names_loading`): they may be a bot. A person who was selected and left the channel stays selected, until an admin removes them.
 - The gateway does not ask Slack for email addresses.
 - The setting stores the Slack **user id**, never the name. Two people can have the same name, so home shows the id and the picture too.
 - The admin can select a person who is not connected yet. home shows "waiting: not connected". The permission starts only when that person connects, and all the checks of §3 still apply. Selecting a person in Slack does not make them a member of the organization.

@@ -405,13 +405,14 @@ func (h *Handler) channels(w http.ResponseWriter, r *http.Request, who core.Prin
 		return
 	}
 	type channel struct {
-		ID     string `json:"id"`
-		Name   string `json:"name"`
-		Member bool   `json:"member"`
+		ID      string `json:"id"`
+		Name    string `json:"name"`
+		Member  bool   `json:"member"`
+		Private bool   `json:"private"`
 	}
 	out := make([]channel, len(chans))
 	for i, c := range chans {
-		out[i] = channel{ID: c.ID, Name: c.Name, Member: c.Member}
+		out[i] = channel{ID: c.ID, Name: c.Name, Member: c.Member, Private: c.Private}
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -422,6 +423,8 @@ func (h *Handler) slackError(w http.ResponseWriter, err error) bool {
 	switch {
 	case err == nil:
 		return false
+	case errors.Is(err, core.ErrRateLimited):
+		tooMany(w, core.RetryAfter(err, time.Second), "Slack asks the gateway to wait; try again in a few seconds")
 	case errors.Is(err, core.ErrTooManyLinks):
 		writeError(w, http.StatusConflict, "too_many_links", err.Error())
 	case errors.Is(err, core.ErrNotConnected):
@@ -433,7 +436,9 @@ func (h *Handler) slackError(w http.ResponseWriter, err error) bool {
 	case errors.Is(err, core.ErrBadInput):
 		writeError(w, http.StatusBadRequest, "bad_request", err.Error())
 	case errors.Is(err, core.ErrNotFound):
-		writeError(w, http.StatusBadRequest, "channel_not_found", "that is not a public channel of the workspace")
+		writeError(w, http.StatusBadRequest, "channel_not_found", "the app cannot see that channel, or it cannot be linked; type /invite @statefs in it")
+	case errors.Is(err, core.ErrPrivateChannel):
+		writeError(w, http.StatusConflict, "private", "this workspace approved the Slack app before it could read private channels: approve it again")
 	case errors.Is(err, core.ErrChannelTaken):
 		writeError(w, http.StatusConflict, "channel_taken", "that Slack channel, or that statefs channel, is in another link")
 	default:

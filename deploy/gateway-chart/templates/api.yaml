@@ -50,6 +50,8 @@ spec:
             - --max-body={{ .Values.api.maxBody }}
             - --link-wait={{ .Values.api.linkWait }}
             - --trusted-proxy-hops={{ .Values.api.trustedProxyHops }}
+            # Slack counts the calls of all replicas together: each takes its part.
+            - --slack-names-per-minute={{ max 1 (div 80 (max 1 (int .Values.api.replicas))) }}
             {{- with .Values.slackApp.homeURL }}
             - --home-url={{ . }}
             {{- end }}

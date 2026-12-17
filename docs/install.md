@@ -4,28 +4,27 @@ This page installs the bridge on Kubernetes with its Helm chart. To run the bina
 
 You need: a statefs tenant where you can mint an enrollment URL and where the owner of each conversation can grant access; a Slack workspace where you can create an app; a cluster with Helm 3.
 
-Everything in a linked conversation becomes visible to the whole Slack workspace. Link only a conversation that is meant to be public.
+Everything in a linked conversation becomes visible to everyone who can open the Slack channel: for a public channel, the whole workspace. What people write in the Slack channel, also in a private one, comes into the conversation.
 
 ## 1. The Slack app
 
 Slack does not create an app from a manifest that has Socket Mode on, so the app is made first and Socket Mode is turned on after.
 
-1. At <https://api.slack.com/apps>, choose **Create New App**, **From a manifest**, pick the workspace, and paste [deploy/slack-app-manifest.yaml](../deploy/slack-app-manifest.yaml) in the YAML tab. Choose **Create**. The app has the bot scopes `channels:read`, `channels:history`, `chat:write`, `chat:write.customize` and `users:read`, and no scope for private channels or direct messages.
-2. **Settings → Socket Mode**: turn on **Enable Socket Mode**. Slack asks for an app-level token: name it `socket`, keep the scope `connections:write`, and generate it. Copy it (`xapp-…`).
-3. **Features → Event Subscriptions**: turn it on. Under **Subscribe to bot events**, add `message.channels`, and choose **Save Changes**. With Socket Mode on, Slack asks for no request URL.
-4. **Settings → Install App → Install to Workspace → Allow.** Copy the Bot User OAuth Token (`xoxb-…`).
-5. In each channel to link, run `/invite @statefs`. The bot reads a channel only after it is invited. Copy the channel's id (channel details, at the bottom; it looks like `C0123456789`).
+1. At <https://api.slack.com/apps>, choose **Create New App**, **From a manifest**, pick the workspace, and paste [deploy/slack-app-manifest.yaml](../deploy/slack-app-manifest.yaml) in the YAML tab. Choose **Create**. The scopes, the events, the command `/statefs` and the buttons come with the manifest. They are the same as in the app of Add to Slack.
+2. **Settings → Socket Mode**: turn on **Enable Socket Mode**. Slack asks for an app-level token: name it `socket`, keep the scope `connections:write`, and generate it. Copy it (`xapp-…`). Do this before the next step: from now on, Slack sends everything over your bridge's own connection, and does not use the addresses in the manifest.
+3. **Settings → Install App → Install to Workspace → Allow.** Copy the Bot User OAuth Token (`xoxb-…`).
+4. In each channel to link, public or private, run `/invite @statefs`. The bot reads a channel only after it is invited. Copy the channel's id (channel details, at the bottom; it looks like `C0123456789`).
 
-The bridge of this page mirrors only. It has no list of people, so it needs no slash command; `/statefs` answers there that it is not set up. The hosted gateway has it ([SPEC-0005](SPEC-0005-agents-in-slack.md)).
+The bridge of this page mirrors only. It has no list of people: `/statefs` answers there that it is not set up. The hosted gateway has it ([SPEC-0005](SPEC-0005-agents-in-slack.md)).
 
-### Add `/statefs` to an own app of the gateway
+### Update an app that was made before
 
-An organization that connected its own Slack app to the gateway does this one time:
+An app made from an older manifest has no private channels, and perhaps no `/statefs`. Do this one time:
 
-1. At <https://api.slack.com/apps>, open the app. **Features → Slash Commands → Create New Command**: `/statefs`, a short description, and the hint `ask | agents | connect | disconnect | help`. With Socket Mode on, Slack asks for no request URL.
-2. **Features → Interactivity & Shortcuts**: turn it on.
-3. **Settings → Install App → Reinstall to Workspace → Allow.** When the bot token stays the same, there is nothing to paste again. When Slack shows another one, connect again in home.
-4. In Slack, type `/statefs connect`.
+1. At <https://api.slack.com/apps>, open the app. **Features → App Manifest**: paste the new manifest. **Before you save, change `socket_mode_enabled: false` to `true`** in the text: the file has it off for a new app only, and saving it as it is turns Socket Mode off, so your bridge hears nothing and Slack sends your commands to the address in the file. Choose **Save Changes**.
+2. **Settings → Socket Mode**: check that it is on. The app-level token stays the same.
+3. **Settings → Install App → Reinstall to Workspace → Allow.** When the bot token stays the same, there is nothing to paste again. When Slack shows another one, connect again in home, or change the Secret.
+4. In Slack, type `/statefs connect` (the gateway only).
 
 ## 2. The Secrets
 
@@ -186,7 +185,7 @@ curl -s localhost:8080/metrics | grep statefs_slack_gateway
 - **`token_invalid`**: a Slack token was refused. **`socket_mode_off`**: the app-level token cannot open Socket Mode. **`team_taken`**: the Slack workspace is joined to another organization (one workspace, one organization). **`enroll_failed`**: the enrollment URL is spent or older than 15 minutes; home mints a new one.
 - **An organization that shows disconnected** with the reason "Slack no longer accepts the tokens": the admin removed the app, or revoked its tokens. Nothing is lost: the links stay. The admin connects again with new tokens. Slack's `app_uninstalled` and `tokens_revoked` events do the same at once; the app must subscribe to them (the manifest comment lists the events).
 - **The member's name.** Each organization's bridge is the statefs member `slack-gateway-<tenant slug>` (a statefs username is global, and the directory will not mint credentials for an identity that has a seat in another tenant); in a self-service organization (every statefs.io organization) the directory names it `<tenant slug>.slack-gateway-<tenant slug>`. home adds it with `create_only` and mints its enrollment URL for the name the directory answered. **`identity_exists`** on that add: the name is already used by another identity; remove it, or ask an operator. **`bridge_member`**: the organization has no such service member, or the URL was minted for another identity (revoke that new key in the console). **`bad_request`** with "not a URL of this gateway's directory": the URL came from another directory. Do not remove the member while the organization is connected: its journal belongs to it, and a member with another name cannot take the journal over.
-- **A link that is refused** shows its reason in `GET /v1/slack` (`not_member`: type `/invite @statefs` in the channel; `private`; `no_access`: the grant of `slack-gateway` on the conversation was removed).
+- **A link that is refused** shows its reason in `GET /v1/slack` (`not_member`: type `/invite @statefs` in the channel; `private`: the workspace approved the app before it could read private channels, so add it again, or update your own app as in §1; `no_access`: the grant of `slack-gateway` on the conversation was removed).
 
 ### Rotate the sealing key
 

@@ -158,6 +158,7 @@ HOME_ORIGIN="http://home.statefs.localhost:8503"
 names() {
   RUN=$(cat "$RUNFILE" 2>/dev/null || echo 0)
   A_SUP=e2e-support-$RUN   # org A: linked to #support
+  A_PRIV=e2e-private-$RUN  # org A: linked to a private channel in the mirror step
   A_RND=e2e-random-$RUN    # org A: linked to #random, where the bot is not a member
   B_OPS=e2e-ops-$RUN       # org B: linked to #ops
   C_GEN=e2e-general-$RUN   # org C: linked to #general
@@ -166,7 +167,7 @@ names() {
 names
 # org A is the rig's tenant demo and workspace acme; org B is tenant globex
 # and workspace globex.
-A=demo;   A_TEAM=acme;   A_BOT=xoxb-acme-1;   A_APP=xapp-acme-1;   A_CH_SUP=C0ACMESUP; A_CH_RND=C0ACMERND; A_CH_PRIV=C0ACMEPRIV; A_USER=U07DANA
+A=demo;   A_TEAM=acme;   A_BOT=xoxb-acme-1;   A_APP=xapp-acme-1;   A_CH_SUP=C0ACMESUP; A_CH_RND=C0ACMERND; A_CH_PRIV=C0ACMEPRIV; A_CH_HID=C0ACMEHID; A_USER=U07DANA
 B=globex; B_TEAM=globex; B_BOT=xoxb-globex-1; B_APP=xapp-globex-1; B_CH_OPS=C0GLXOPS;  B_USER=U07EVE
 # org C is the self-service tenant initech (made by an account) and workspace initech.
 C=initech; C_TEAM=initech; C_BOT=xoxb-initech-1; C_APP=xapp-initech-1; C_CH_GEN=C0INITGEN; C_USER=U07MILT
@@ -383,6 +384,7 @@ step_fake() {
   slack_post acme /control/channel "{\"id\":\"$A_CH_SUP\",\"name\":\"support\",\"is_member\":true}" >/dev/null
   slack_post acme /control/channel "{\"id\":\"$A_CH_RND\",\"name\":\"random\",\"is_member\":false}" >/dev/null
   slack_post acme /control/channel "{\"id\":\"$A_CH_PRIV\",\"name\":\"secret\",\"is_private\":true,\"is_member\":true}" >/dev/null
+  slack_post acme /control/channel "{\"id\":\"$A_CH_HID\",\"name\":\"hidden\",\"is_private\":true,\"is_member\":false}" >/dev/null
   slack_post acme /control/user "{\"id\":\"$A_USER\",\"name\":\"dana\",\"real_name\":\"Dana Fox\",\"display_name\":\"dana\"}" >/dev/null
   slack_post globex /control/channel "{\"id\":\"$B_CH_OPS\",\"name\":\"ops\",\"is_member\":true}" >/dev/null
   slack_post globex /control/user "{\"id\":\"$B_USER\",\"name\":\"eve\",\"real_name\":\"Eve Lund\",\"display_name\":\"eve\"}" >/dev/null
@@ -509,12 +511,12 @@ step_connect() {
   ta=$(tok "$A" admin); tb=$(tok "$B" admin)
   gw "$ta" GET /v1/slack/channels; expect 200 "channels of $A"
   [ "$(jq -r '[.[] | select(.id == "'"$A_CH_SUP"'" and .member)] | length' <<<"$HTTP_BODY")" = 1 ] || fail "#support is not listed with the bot in it: $HTTP_BODY"
-  [ "$(jq -r '[.[] | select(.id == "'"$A_CH_RND"'" and (.member | not))] | length' <<<"$HTTP_BODY")" = 1 ] || fail "#random is not listed with the bot out of it: $HTTP_BODY"
-  [ "$(jq -r '[.[] | select(.id == "'"$A_CH_PRIV"'")] | length' <<<"$HTTP_BODY")" = 0 ] || fail "a private channel is listed: $HTTP_BODY"
+  [ "$(jq -r '[.[] | select(.id == "'"$A_CH_RND"'" or .id == "'"$A_CH_HID"'")] | length' <<<"$HTTP_BODY")" = 0 ] || fail "a channel that the bot is not in is listed: $HTTP_BODY"
+  [ "$(jq -r '[.[] | select(.id == "'"$A_CH_PRIV"'" and .private)] | length' <<<"$HTTP_BODY")" = 1 ] || fail "the private channel that the bot is in is not listed: $HTTP_BODY"
   [ "$(jq -r '[.[] | select(.id == "'"$B_CH_OPS"'")] | length' <<<"$HTTP_BODY")" = 0 ] || fail "org B's channel is listed for org A: $HTTP_BODY"
   gw "$tb" GET /v1/slack/channels; expect 200 "channels of $B"
   [ "$(jq -r '[.[].id] | join(",")' <<<"$HTTP_BODY")" = "$B_CH_OPS" ] || fail "org B's channels: $HTTP_BODY"
-  echo "PASS channels: each org lists its own workspace's public channels only (with whether the bot is in each)"
+  echo "PASS channels: each org lists the channels of its own workspace that the bot is in, a private one too, and no others"
 
   home_link "$A" "$A_SUP" "$A_CH_SUP"
   expect 200 "link $A_SUP"
@@ -676,7 +678,8 @@ step_reconnect() {
   [ "$keys_after" = "$keys_before" ] || fail "keys of $user: $keys_before before, $keys_after after (the old one must be revoked, one new one made)"
   gw "$tb" GET /v1/slack; expect 200 "state of $B after"
   [ "$(jq -r '[.state, (.links | length), .links[0].state] | join(",")' <<<"$HTTP_BODY")" = "connected,1,running" ] || fail "state of $B after reconnect: $HTTP_BODY"
-  mirror_org "$B" globex "$B_OPS" "$B_CH_OPS" "$B_USER" eve 24
+  # Its own text: the mirror step posts in the same channel and looks for one message.
+  RUN="reconnect-$RUN" mirror_org "$B" globex "$B_OPS" "$B_CH_OPS" "$B_USER" eve 24
   echo "PASS reconnect: org $B reconnected with a new enrollment: new sealed identity, same tokens and link, old key revoked ($keys_before key before, $keys_after after), the bridge restarted and mirrors both ways"
 }
 
@@ -711,6 +714,15 @@ step_mirror() {
   say "mirror: v1's out and in for each organization"
   mirror_org "$A" acme "$A_SUP" "$A_CH_SUP" "$A_USER" dana 1
   mirror_org "$B" globex "$B_OPS" "$B_CH_OPS" "$B_USER" eve 2
+  # a private channel that the bot is in: the same, both ways
+  local ta
+  ta=$(tok "$A" admin)
+  home_link "$A" "$A_PRIV" "$A_CH_PRIV"
+  expect 200 "link a private channel"
+  [ "$(jq -r .state <<<"$HTTP_BODY")" = running ] || fail "the link to the private channel does not run: $HTTP_BODY"
+  mirror_org "$A" acme "$A_PRIV" "$A_CH_PRIV" "$A_USER" dana 5
+  gw "$ta" DELETE "/v1/slack/links/$A_PRIV"; expect 204 "remove the link of the private channel"
+  echo "PASS mirror private: the link to a private channel runs, and carries messages both ways"
   # nothing crosses
   [ "$(posted_q acme '[.[] | select(.blocks[1].text | test("report of globex"))] | length')" = 0 ] || fail "org B's report is in org A's Slack"
   [ "$(posted_q globex '[.[] | select(.blocks[1].text | test("report of acme"))] | length')" = 0 ] || fail "org A's report is in org B's Slack"
@@ -748,9 +760,9 @@ step_isolation() {
   echo "PASS auth: a member gets 403, no token and a junk token get 401"
   # a link may only name a channel of the org's own workspace
   gw "$ta" POST /v1/slack/links "{\"conversation\":\"$A_SUP\",\"channel\":\"$B_CH_OPS\"}"; expect_err 400 channel_not_found "A links B's channel"
-  gw "$ta" POST /v1/slack/links "{\"conversation\":\"other-$RUN\",\"channel\":\"$A_CH_PRIV\"}"; expect_err 400 channel_not_found "a private channel"
+  gw "$ta" POST /v1/slack/links "{\"conversation\":\"other-$RUN\",\"channel\":\"$A_CH_HID\"}"; expect_err 400 channel_not_found "a private channel without the bot"
   gw "$ta" POST /v1/slack/links "{\"conversation\":\"other-$RUN\",\"channel\":\"$A_CH_SUP\"}"; expect_err 409 channel_taken "a channel in another link"
-  echo "PASS links: another workspace's channel and a private channel are refused (channel_not_found); a used channel is channel_taken"
+  echo "PASS links: another workspace's channel and a private channel without the bot are refused (channel_not_found); a used channel is channel_taken"
   # connect refusals
   local url
   dir "$tb" POST /api/v1/tenant/enroll-tokens "{\"username\":\"$(bridge "$B")\",\"caps\":[\"read\",\"write\"]}"; url=$(jq -r .enroll_url <<<"$HTTP_BODY")
@@ -914,12 +926,12 @@ step_oauth() {
   [ "${#state}" = 43 ] || fail "the state is ${#state} characters, want 43 (32 random bytes)"
   [ "$(query_of "$url" client_id)" = "1111.2222" ] || fail "client_id in $url"
   [ "$(query_of "$url" redirect_uri)" = "http%3A%2F%2Fslack-gw.statefs.localhost%3A$PORT%2Fslack%2Foauth%2Fcallback" ] || fail "redirect_uri in $url"
-  [ "$(query_of "$url" scope)" = "channels%3Aread%2Cchannels%3Ahistory%2Cchannels%3Ajoin%2Cchat%3Awrite%2Cchat%3Awrite.customize%2Cusers%3Aread%2Ccommands" ] || fail "scope in $url"
+  [ "$(query_of "$url" scope)" = "channels%3Aread%2Cchannels%3Ahistory%2Cchannels%3Ajoin%2Cgroups%3Aread%2Cgroups%3Ahistory%2Cchat%3Awrite%2Cchat%3Awrite.customize%2Cusers%3Aread%2Ccommands" ] || fail "scope in $url"
   hash=$(printf %s "$state" | sha256)
   [ "$(psql "SELECT count(*) FROM installs WHERE state_hash = '$hash'")" = 1 ] || fail "the pending install is not stored under the hash of the state"
   [ "$(psql "SELECT count(*) FROM installs WHERE state_hash = '$state'")" = 0 ] || fail "the state itself is stored"
   [ "$(psql "SELECT count(*) FROM installs WHERE encode(enroll_url,'escape') ~ 'en_'")" = 0 ] || fail "an enrollment URL is stored in the clear"
-  echo "PASS install: POST /v1/slack/install answered the authorize_url (client id, redirect address, seven scopes, a state of 32 random bytes); only the SHA-256 of the state is in Postgres, and the enrollment URL is sealed"
+  echo "PASS install: POST /v1/slack/install answered the authorize_url (client id, redirect address, nine scopes, a state of 32 random bytes); only the SHA-256 of the state is in Postgres, and the enrollment URL is sealed"
 
   # the Allow page sends the browser to the callback, through the ingress
   browse "$url"
@@ -1150,8 +1162,8 @@ step_talk() {
   says_to "$E_USER" "connected, not allowed $RUN" "$root" ",,"
 
   # the admin finds and selects the person
-  gw "$te" GET "/v1/slack/users?q=osc"; expect 200 "search the Slack users"
-  [ "$(jq -r '[.[] | .slack_user + "=" + (.member // "")] | join(",")' <<<"$HTTP_BODY")" = "$E_USER=$member" ] || fail "the search answered $HTTP_BODY"
+  gw "$te" GET "${perms%/permissions}/users?q=osc"; expect 200 "search the people of the link's Slack channel"
+  [ "$(jq -r '[.users[] | .slack_user + "=" + (.member // "")] | join(",")' <<<"$HTTP_BODY")" = "$E_USER=$member" ] || fail "the search answered $HTTP_BODY"
   gw "$te" PUT "$perms" "$(jq -nc --arg u "$E_USER" --arg m "$member" '{talk:{mode:"selected",users:[{slack_user:$u,member:$m}]}}')"
   expect 200 "select the person"
   says_to "$E_USER" "yes, do it $RUN" "$root" "$s1,thread,member"

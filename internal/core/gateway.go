@@ -283,9 +283,13 @@ type SlackCheck interface {
 	// app-level token. It answers ErrTokenInvalid when Slack refuses the
 	// token.
 	CheckBot(ctx context.Context, botToken string) (TeamInfo, error)
-	// PublicChannels answers the public, not archived channels of the
-	// workspace, with Member set when the bot is in the channel.
-	PublicChannels(ctx context.Context, botToken string) ([]Channel, error)
+	// BotChannels answers the channels that the bot is in, public and
+	// private, with no archived one. It never lists the other channels of
+	// the workspace. The private ones are left out when the workspace has
+	// not approved the scope for them.
+	BotChannels(ctx context.Context, botToken string) ([]Channel, error)
+	// Channel answers one channel, as Slack.Channel does.
+	Channel(ctx context.Context, botToken, id string) (Channel, error)
 }
 
 // This part is Add to Slack (docs/SPEC-0003-add-to-slack.md): the pending

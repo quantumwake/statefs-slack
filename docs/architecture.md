@@ -84,7 +84,7 @@ flowchart LR
   subgraph CORE["internal/core (standard library only)"]
     OUT["Outbound<br/>Pump"]
     IN["Inbound<br/>Enqueue, Drain, HandleMessage,<br/>CatchUp, Hide, Resume, SkipToNow"]
-    LNK["Links<br/>Check, PublicChannel"]
+    LNK["Links<br/>Check, LinkableChannel"]
     REG["Registrar<br/>Register"]
     PURE["pure functions<br/>Render, Translate, Withdrawal,<br/>EventID, IsOwnRow, LooksSecret,<br/>CheckBridgePost"]
     PORTS{{"ports<br/>Conversations, Slack, Journal,<br/>Enroller, KeyStore"}}
@@ -334,10 +334,10 @@ The out direction needs no catch-up: `outLoop` reads the conversation from its o
 ```mermaid
 stateDiagram-v2
   [*] --> Checking
-  Checking --> Running: conversation found, read + write granted,<br/>channel public, bot is a member
+  Checking --> Running: conversation found, read + write granted,<br/>bot is a member of the channel
   Checking --> Refused: a refusal reason
   Running --> Running: recheck passes, or transient errors for less<br/>than the recheck period (retried soon)
-  Running --> Refused: private, shared, pending share, archived,<br/>grant revoked, key revoked (sign-in 401/403), bot removed,<br/>or check errors for 3 tries and a full recheck period
+  Running --> Refused: private with no scope, shared, pending share, archived,<br/>grant revoked, key revoked (sign-in 401/403), bot removed,<br/>or check errors for 3 tries and a full recheck period
   Refused --> Checking: every recheck period (5 min),<br/>sooner after an error
   Refused --> Running: passes again (after private or shared: Resume carries<br/>what was written up to the last check that passed, then<br/>the in cursor and the floor move to now)
 ```

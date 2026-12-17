@@ -1,5 +1,5 @@
 # statefs-slack: mirrors each linked public conversation (a statefs
-# namespace of parley posts) into one public channel of a Slack workspace,
+# namespace of parley posts) into one channel of a Slack workspace,
 # and the messages of that channel back (docs/SPEC.md). One replica; the
 # bridge opens every connection itself and has no public endpoint.
 #

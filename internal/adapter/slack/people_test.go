@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,31 +14,31 @@ import (
 	"github.com/quantumwake/statefs-slack/test/fakeslack"
 )
 
-func TestUsersReadsEveryPage(t *testing.T) {
+func TestMembersReadsTheChannelOnly(t *testing.T) {
 	fs, _ := newWorld(t)
-	for i := range 450 {
-		fs.AddUser(fakeslack.User{ID: fmt.Sprintf("U%03d", i), Name: "n", RealName: "Real", DisplayName: fmt.Sprintf("p%d", i), Image: "https://img/x"})
+	ids := make([]string, 2500)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("U%04d", i)
 	}
-	fs.AddUser(fakeslack.User{ID: "UBOT1", DisplayName: "bot", Bot: true})
-	fs.AddUser(fakeslack.User{ID: "UGONE", DisplayName: "gone", Deleted: true})
-	fs.AddUser(fakeslack.User{ID: "USLACKBOT", DisplayName: "Slackbot"})
+	fs.SetMembers("C1", ids...)
+	fs.AddChannel(fakeslack.Channel{ID: "C2", Name: "two", Member: true})
+	fs.SetMembers("C2", "U0001")
 	k := NewChecker(CheckerConfig{APIURL: fs.URL})
-	got, err := k.Users(bg, "xoxb-1", fs.Team())
-	if err != nil || len(got) != 450 || fs.Calls()["users.list"] != 3 {
-		t.Fatalf("Users = %d people in %d calls, %v", len(got), fs.Calls()["users.list"], err)
+	got, err := k.Members(bg, "xoxb-1", "C1")
+	if err != nil || !slices.Equal(got, ids) || fs.Calls()["conversations.members"] != 3 {
+		t.Fatalf("Members = %d people in %d calls, %v", len(got), fs.Calls()["conversations.members"], err)
 	}
-	if want := (core.SlackUser{ID: "U000", Name: "p0", RealName: "Real", Picture: "https://img/x"}); got[0] != want {
-		t.Fatalf("%+v", got[0])
+	if got, err := k.Members(bg, "xoxb-1", "C2"); err != nil || !slices.Equal(got, []string{"U0001"}) {
+		t.Fatalf("Members of another channel = %v, %v", got, err)
 	}
-	// everybody of another workspace is outside
-	if got, err := k.Users(bg, "xoxb-1", "TOTHER"); err != nil || len(got) != 0 {
-		t.Fatalf("Users for another workspace = %d, %v", len(got), err)
+	if _, err := k.Members(bg, "xoxb-1", "C404"); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("Members of no channel = %v", err)
 	}
 	fs.RevokeBot()
-	if _, err := k.Users(bg, "xoxb-1", fs.Team()); !errors.Is(err, core.ErrTokenInvalid) {
+	if _, err := k.Members(bg, "xoxb-1", "C1"); !errors.Is(err, core.ErrTokenInvalid) {
 		t.Fatalf("with a revoked token = %v", err)
 	}
-	if _, err := k.User(bg, "xoxb-1", fs.Team(), "U001"); !errors.Is(err, core.ErrTokenInvalid) {
+	if _, err := k.User(bg, "xoxb-1", fs.Team(), "U0001"); !errors.Is(err, core.ErrTokenInvalid) {
 		t.Fatalf("with a revoked token = %v", err)
 	}
 }
@@ -140,5 +141,44 @@ func TestNotePostsPlainTextToTheChannel(t *testing.T) {
 	}
 	if err := k.Note(bg, "xoxb-1", "C404", "x"); err == nil {
 		t.Fatal("a channel that does not exist is no error")
+	}
+}
+
+// Slack documents two codes for a channel type that the token's scopes do
+// not allow. With either, the public channels are still listed.
+func TestAnOlderInstallStillListsItsPublicChannels(t *testing.T) {
+	for _, code := range []string{"missing_scope", "invalid_types"} {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.Contains(r.FormValue("types"), "private_channel") {
+				_, _ = fmt.Fprintf(w, `{"ok":false,"error":%q}`, code)
+				return
+			}
+			_, _ = w.Write([]byte(`{"ok":true,"channels":[{"id":"C1","name":"one"}]}`))
+		}))
+		got, err := NewChecker(CheckerConfig{APIURL: srv.URL}).BotChannels(bg, "xoxb-1")
+		srv.Close()
+		if err != nil || len(got) != 1 || got[0].ID != "C1" {
+			t.Errorf("%s: %+v, %v", code, got, err)
+		}
+	}
+}
+
+func TestMembersOfAChannelThatDoesNotEnd(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":true,"members":["U1"],"response_metadata":{"next_cursor":"more"}}`))
+	}))
+	defer srv.Close()
+	if got, err := NewChecker(CheckerConfig{APIURL: srv.URL}).Members(bg, "xoxb-1", "C1"); err == nil {
+		t.Errorf("a list that was cut = %d people and no error", len(got))
+	}
+}
+
+func TestAUserWhomSlackDoesNotShow(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(`{"ok":false,"error":"user_not_visible"}`))
+	}))
+	defer srv.Close()
+	if _, err := NewChecker(CheckerConfig{APIURL: srv.URL}).User(bg, "xoxb-1", "T", "U1"); !errors.Is(err, core.ErrNotFound) {
+		t.Errorf("user_not_visible = %v", err)
 	}
 }

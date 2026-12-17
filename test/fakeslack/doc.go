@@ -1,7 +1,7 @@
 // Package fakeslack is a fake Slack for tests (docs/SPEC.md §3, §9). It
 // serves the Web API methods the bridge uses (auth.test,
-// conversations.info, conversations.history, conversations.replies,
-// users.info, chat.postMessage, apps.connections.open) and a Socket Mode
+// conversations.info, conversations.members, conversations.history,
+// conversations.replies, users.conversations, users.info, chat.postMessage, apps.connections.open) and a Socket Mode
 // WebSocket, with the shapes and error codes of the real service: history
 // newest first, replies with the root first, a 429 with Retry-After,
 // ok:false with an error code, envelopes that the client must ack.

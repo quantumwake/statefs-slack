@@ -46,7 +46,7 @@ func TestHubServesWorkspacesByToken(t *testing.T) {
 	if _, body := call("POST", "/api/auth.test", "xoxb-globexco-1"); !strings.Contains(body, "T0GLOBEXCOR1") {
 		t.Fatalf("auth.test of globexco: %s", body)
 	}
-	if _, body := call("POST", "/api/conversations.list", "xoxb-globexco-1"); !strings.Contains(body, "C9") || strings.Contains(body, "C1") {
+	if _, body := call("POST", "/api/users.conversations", "xoxb-globexco-1"); !strings.Contains(body, "C9") || strings.Contains(body, "C1") {
 		t.Fatalf("a workspace lists another's channels: %s", body)
 	}
 	for _, token := range []string{"", "junk", "xoxb-nobody-1", "xoxb-acme"} {

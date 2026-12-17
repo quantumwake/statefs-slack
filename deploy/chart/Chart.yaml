@@ -1,6 +1,6 @@
 apiVersion: v2
 name: statefs-slack
-description: Mirror public statefs conversations into public Slack channels, and Slack messages back
+description: Mirror statefs conversations into Slack channels, and Slack messages back
 type: application
 version: 0.7.1
 appVersion: "0.7.1"

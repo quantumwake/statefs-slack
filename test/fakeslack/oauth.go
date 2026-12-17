@@ -107,7 +107,7 @@ func (s *Server) oauthAccess(w http.ResponseWriter, r *http.Request) {
 	default:
 		reply(w, map[string]any{
 			"ok": true, "access_token": "xoxb-" + slug + "-oauth", "token_type": "bot",
-			"scope":       "channels:read,channels:history,channels:join,chat:write,chat:write.customize,users:read,commands",
+			"scope":       "channels:read,channels:history,channels:join,groups:read,groups:history,chat:write,chat:write.customize,users:read,commands",
 			"bot_user_id": botUser, "app_id": "A0FAKE",
 			"team":        map[string]any{"id": team, "name": name},
 			"authed_user": map[string]any{"id": "U0ADMIN"},
@@ -187,7 +187,7 @@ func (s *Server) controlEvent(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "no such message", http.StatusNotFound)
 			return
 		}
-		body = s.callback(team, req.EventID, messageEvent(m))
+		body = s.callback(team, req.EventID, messageEvent(m, s.channelType(m.Channel)))
 	default:
 		http.Error(w, "unknown kind", http.StatusBadRequest)
 		return
@@ -221,9 +221,9 @@ func (s *Server) callback(team, id string, event map[string]any) map[string]any 
 }
 
 // messageEvent is the event of a message, as the socket sends it.
-func messageEvent(m Message) map[string]any {
+func messageEvent(m Message, kind string) map[string]any {
 	ev := map[string]any{
-		"type": "message", "channel": m.Channel, "channel_type": "channel", "user": m.User, "text": m.Text,
+		"type": "message", "channel": m.Channel, "channel_type": kind, "user": m.User, "text": m.Text,
 		"ts": m.TS, "event_ts": m.TS,
 	}
 	if m.ThreadTS != "" {

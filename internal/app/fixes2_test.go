@@ -54,7 +54,7 @@ func TestCheckErrorsNotInARowKeepTheLinkRunning(t *testing.T) {
 }
 
 // N4: a message written while the channel was public, that the bridge had
-// not carried yet when the channel went private, arrives when the link
+// not carried yet when the channel was shared, arrives when the link
 // runs again. A message written while it was refused does not.
 func TestResumeCarriesWhatWasWrittenWhilePublic(t *testing.T) {
 	w := newWorld(t, one)
@@ -69,7 +69,7 @@ func TestResumeCarriesWhatWasWrittenWhilePublic(t *testing.T) {
 	w.slack.Add(core.Message{Channel: "C1", User: "U1", Text: "public, not carried yet", TS: core.TSOf(time.Now())})
 	time.Sleep(150 * time.Millisecond) // checks pass after it
 
-	w.slack.AddChannel(core.Channel{ID: "C1", Name: "one", Private: true, Member: true})
+	w.slack.AddChannel(core.Channel{ID: "C1", Name: "one", ExtShared: true, Member: true})
 	eventually(t, "the refusal", func() bool { return w.runner.Running() == 0 })
 	w.slack.Add(core.Message{Channel: "C1", User: "U1", Text: "said while refused", TS: core.TSOf(time.Now())})
 	time.Sleep(10 * time.Millisecond)
@@ -111,7 +111,7 @@ func TestARefusalTheJournalMissedIsRecordedBeforeTheLinkRuns(t *testing.T) {
 		return w.runner.Running() == 1 && ok
 	})
 	failing.Store(true)
-	w.slack.AddChannel(core.Channel{ID: "C1", Name: "one", Private: true, Member: true})
+	w.slack.AddChannel(core.Channel{ID: "C1", Name: "one", ExtShared: true, Member: true})
 	eventually(t, "the refusal, twice", func() bool { return w.runner.Running() == 0 && tries.Load() >= 2 })
 	w.slack.Add(core.Message{Channel: "C1", User: "U1", Text: "said while refused", TS: core.TSOf(time.Now())})
 	time.Sleep(10 * time.Millisecond)

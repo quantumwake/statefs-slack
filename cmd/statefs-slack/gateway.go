@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"flag"
@@ -105,6 +106,7 @@ func gatewayAPI(ctx context.Context, args []string, stderr io.Writer) error {
 	linkWait := fs.Duration("link-wait", 10*time.Second, "how long adding a link waits for the worker's word")
 	maxLinks := fs.Int("max-links", core.DefaultMaxLinks, "the most links one organization may have")
 	changes := fs.Int("changes-per-minute", 30, "the most changes (connect, links, disconnect) one organization makes a minute, on each replica")
+	names := fs.Int("slack-names-per-minute", core.NamesPerMinute, "the most Slack names that this replica reads for one workspace in a minute; Slack counts all replicas together, so divide 80 by their number")
 	hops := fs.Int("trusted-proxy-hops", 1, "how many proxies in front of the API add themselves to X-Forwarded-For (1: the ingress); the client address of the install callback's limit is the address the outermost of them added; 0 uses the TCP peer")
 	var appFlags slackAppFlags
 	appFlags.register(fs)
@@ -116,6 +118,9 @@ func gatewayAPI(ctx context.Context, args []string, stderr io.Writer) error {
 	}
 	if err := appFlags.validate(); err != nil {
 		return err
+	}
+	if *names < 1 {
+		return errors.New("--slack-names-per-minute must be 1 or more")
 	}
 	if *hops < 0 {
 		return errors.New("--trusted-proxy-hops must be 0 or more")
@@ -135,7 +140,7 @@ func gatewayAPI(ctx context.Context, args []string, stderr io.Writer) error {
 	var sa *slackApp
 	if appFlags.HomeURL != "" {
 		sa = &slackApp{
-			inbox: store, homeURL: appFlags.HomeURL,
+			inbox: store, homeURL: appFlags.HomeURL, names: *names,
 			people: store, slack: check, forms: check, noter: check, replier: slackadapter.NewReplier(*slackAPI),
 		}
 		if appFlags.on() {
@@ -180,7 +185,7 @@ func gatewayHandler(cfg gatewayhttp.Config, directory string, check core.SlackCh
 		cfg.HomeURL = sa.homeURL
 	}
 	if sa != nil && sa.people != nil {
-		cfg.People = core.NewPeopleDesk(orgs, sa.people, sealer, sa.slack, admins, sa.replier, connectPage(sa.homeURL), clock).WithAsk(sa.forms, sa.inbox).WithNotes(sa.noter)
+		cfg.People = core.NewPeopleDesk(orgs, sa.people, sealer, sa.slack, admins, sa.replier, connectPage(sa.homeURL), clock).WithNamesPerMinute(cmp.Or(sa.names, core.NamesPerMinute)).WithAsk(sa.forms, sa.inbox).WithNotes(sa.noter)
 	}
 	return gatewayhttp.New(cfg, admins,
 		core.NewConnect(orgs, sealer, check, admins, enroller, statefsadapter.NewBridgeKey, clock).WithRevoker(statefsadapter.NewRevoker(directory, nil)),

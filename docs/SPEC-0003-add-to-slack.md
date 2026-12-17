@@ -144,8 +144,8 @@ sequenceDiagram
 
 statefs makes one Slack app, one time. Whoever runs a gateway does this step. The manifest is `deploy/slack-app-manifest-hosted.yaml`:
 
-- **Scopes:** `channels:read`, `channels:history`, `channels:join` (the bot joins a channel itself), `chat:write`, `chat:write.customize`, `users:read`, and `commands` (the `/statefs` command of [SPEC-0005](SPEC-0005-agents-in-slack.md); since v0.2.0). No `groups:*`, `im:*` or `mpim:*`.
-- **Events** to `https://slack-gw.statefs.io/slack/events`: `message.channels`, `app_uninstalled`, `tokens_revoked`.
+- **Scopes:** `channels:read`, `channels:history`, `channels:join` (the bot joins a public channel itself), `groups:read` and `groups:history` (private channels that the bot was invited to; since 2026-12-16), `chat:write`, `chat:write.customize`, `users:read`, and `commands` (the `/statefs` command of [SPEC-0005](SPEC-0005-agents-in-slack.md); since v0.2.0). No `im:*` or `mpim:*`. A workspace that installed the app before a scope was added goes on as before, and gets the new scope when an admin clicks Add to Slack again.
+- **Events** to `https://slack-gw.statefs.io/slack/events`: `message.channels`, `message.groups`, `app_uninstalled`, `tokens_revoked`.
 - **Redirect URL:** `https://slack-gw.statefs.io/slack/oauth/callback`.
 - **Socket Mode off. Manage Distribution on.** With distribution on, any workspace can install from home's link. Slack does not review that. A Slack Marketplace listing is a later, separate step, and it needs Slack's review.
 
@@ -211,7 +211,7 @@ The build follows §1 to §8. These are the places where it differs from the tex
 
 ### The app (§5)
 
-- **`channels:join`: when the bot joins.** The bot joins a public channel the first time the bridge checks the link of that channel in its life (`Links.WithJoin`, once for each channel in each run of a bridge). That is when a link is added, and again when the worker restarts or the organization's bridge restarts for any change of its links. If the join fails (no scope), the link reports `not_member`, as before. The gateway turns it on only for organizations that Add to Slack installed; an organization with its own app has no `channels:join`. The bot never joins a private channel (the public check is first).
+- **`channels:join`: when the bot joins.** The bot joins a public channel the first time the bridge checks the link of that channel in its life (`Links.WithJoin`, once for each channel in each run of a bridge). That is when a link is added, and again when the worker restarts or the organization's bridge restarts for any change of its links. If the join fails (no scope), the link reports `not_member`, as before. The gateway turns it on only for organizations that Add to Slack installed; an organization with its own app has no `channels:join`. home lists only the channels that the bot is in, so this is for a link that names another public channel by its id. The bot never joins a private channel: a person in it must invite the bot.
 - **The manifest** is `deploy/slack-app-manifest-hosted.yaml`; a test (`gateway_manifest_test.go`) keeps its scopes, events and redirect address equal to the code's. The steps to make the app are in its comments.
 
 ### Ports (§2)

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -366,20 +367,23 @@ type FakeSlackPeople struct {
 	// Bot is the token that Slack accepts, and People every user.
 	Bot    string
 	People []SlackUser
-	// Err, when set, is answered by every call.
-	Err   error
-	calls int
+	// In holds the members of each channel; nil: every user is in every
+	// channel.
+	In map[string][]string
+	// Err, when set, is answered by every call, and UserErr by User alone.
+	Err, UserErr   error
+	calls, lookups int
 }
 
-// Calls answers how many times the people were listed.
+// Calls answers how many times the members of a channel were read.
 func (f *FakeSlackPeople) Calls() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.calls
 }
 
-// Users implements SlackPeople.
-func (f *FakeSlackPeople) Users(_ context.Context, bot, _ string) ([]SlackUser, error) {
+// Members implements SlackPeople.
+func (f *FakeSlackPeople) Members(_ context.Context, bot, channel string) ([]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.calls++
@@ -389,21 +393,42 @@ func (f *FakeSlackPeople) Users(_ context.Context, bot, _ string) ([]SlackUser, 
 	if bot != f.Bot {
 		return nil, ErrTokenInvalid
 	}
-	var out []SlackUser
-	for _, u := range f.People {
-		if !u.Outside {
-			out = append(out, u)
+	if f.In != nil {
+		ids, ok := f.In[channel]
+		if !ok {
+			return nil, ErrNotFound
 		}
+		return slices.Clone(ids), nil
+	}
+	var out []string
+	for _, u := range f.People {
+		out = append(out, u.ID)
 	}
 	return out, nil
+}
+
+// Set changes the fields while the desk may be reading names in the
+// background.
+func (f *FakeSlackPeople) Set(change func(*FakeSlackPeople)) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	change(f)
+}
+
+// Lookups answers how many times one user was read.
+func (f *FakeSlackPeople) Lookups() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.lookups
 }
 
 // User implements SlackPeople.
 func (f *FakeSlackPeople) User(_ context.Context, bot, _, id string) (SlackUser, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	if f.Err != nil {
-		return SlackUser{}, f.Err
+	f.lookups++
+	if err := cmp.Or(f.Err, f.UserErr); err != nil {
+		return SlackUser{}, err
 	}
 	if bot != f.Bot {
 		return SlackUser{}, ErrTokenInvalid

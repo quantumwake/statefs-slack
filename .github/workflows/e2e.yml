@@ -2,7 +2,7 @@ name: e2e
 # The kind end to end of SPEC §9 (test/e2e/run.sh): statefs on kind from
 # its own `make install`, the fake Slack (test/fakeslack), this chart with
 # the bridge built from this commit, then out, in, thread, delete, kinds,
-# echo, private, restart and revoke (every step of run.sh); then the
+# echo, shared, restart and revoke (every step of run.sh); then the
 # gateway's (test/e2e/gateway.sh, SPEC-0002 §9 step 5): two organizations,
 # each with its own fake Slack workspace. It needs no secrets and sends nothing off the runner.
 # It runs on main and by hand (workflow_dispatch), not on pull requests.

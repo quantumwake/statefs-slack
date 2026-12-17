@@ -19,6 +19,7 @@ func TestLinksCheck(t *testing.T) {
 	for _, ch := range []core.Channel{
 		{ID: "CPUB", Name: "statefs", Member: true},
 		{ID: "CPRIV", Name: "p", Private: true, Member: true},
+		{ID: "CPOUT", Name: "q", Private: true},
 		{ID: "CDM", IM: true, Private: true, Member: true},
 		{ID: "CGM", MPIM: true, Private: true, Member: true},
 		{ID: "CSHARED", ExtShared: true, Member: true},
@@ -38,7 +39,8 @@ func TestLinksCheck(t *testing.T) {
 		{"no such conversation", core.Link{Conversation: "nope", Channel: "CPUB"}, core.ErrNotFound},
 		{"no access", core.Link{Conversation: "closed", Channel: "CPUB"}, core.ErrNoAccess},
 		{"no such channel", core.Link{Conversation: "statefs", Channel: "CNO"}, core.ErrNotFound},
-		{"private", core.Link{Conversation: "statefs", Channel: "CPRIV"}, core.ErrPrivateChannel},
+		{"private, with the bot in it", core.Link{Conversation: "statefs", Channel: "CPRIV"}, nil},
+		{"private, without the bot", core.Link{Conversation: "statefs", Channel: "CPOUT"}, core.ErrNotMember},
 		{"direct message", core.Link{Conversation: "statefs", Channel: "CDM"}, core.ErrDirectMessage},
 		{"group message", core.Link{Conversation: "statefs", Channel: "CGM"}, core.ErrDirectMessage},
 		{"shared", core.Link{Conversation: "statefs", Channel: "CSHARED"}, core.ErrSharedChannel},
@@ -69,9 +71,13 @@ func TestLinksAreCheckedAgain(t *testing.T) {
 	if _, err := k.Check(context.Background(), l); err != nil {
 		t.Fatal(err)
 	}
-	// The channel turns private, and the grant is taken away.
+	// The channel turns private, then shared, and the grant is taken away.
 	slack.AddChannel(core.Channel{ID: "C1", Private: true, Member: true})
-	if _, err := k.Check(context.Background(), l); !errors.Is(err, core.ErrPrivateChannel) {
+	if _, err := k.Check(context.Background(), l); err != nil {
+		t.Fatalf("a channel that turned private with the bot in it: %v", err)
+	}
+	slack.AddChannel(core.Channel{ID: "C1", ExtShared: true, Member: true})
+	if _, err := k.Check(context.Background(), l); !errors.Is(err, core.ErrSharedChannel) {
 		t.Fatalf("%v", err)
 	}
 	slack.AddChannel(core.Channel{ID: "C1", Member: true})
@@ -326,7 +332,7 @@ func TestLinksJoinTheChannelOfANewLink(t *testing.T) {
 	t.Run("a private channel is never joined", func(t *testing.T) {
 		s := newSlack()
 		k := core.NewLinks(conv, s).WithJoin()
-		if _, err := k.Check(ctx, core.Link{Conversation: "statefs", Channel: "CPRIV"}); !errors.Is(err, core.ErrPrivateChannel) || len(s.joined) != 0 {
+		if _, err := k.Check(ctx, core.Link{Conversation: "statefs", Channel: "CPRIV"}); !errors.Is(err, core.ErrNotMember) || len(s.joined) != 0 {
 			t.Fatalf("Check = %v, joins %v", err, s.joined)
 		}
 	})

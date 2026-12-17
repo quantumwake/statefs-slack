@@ -495,8 +495,8 @@ func (f *FakeSlackCheck) CheckBot(_ context.Context, bot string) (TeamInfo, erro
 	return f.Team, nil
 }
 
-// PublicChannels implements SlackCheck.
-func (f *FakeSlackCheck) PublicChannels(_ context.Context, bot string) ([]Channel, error) {
+// BotChannels implements SlackCheck.
+func (f *FakeSlackCheck) BotChannels(_ context.Context, bot string) ([]Channel, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	switch {
@@ -507,11 +507,30 @@ func (f *FakeSlackCheck) PublicChannels(_ context.Context, bot string) ([]Channe
 	}
 	var out []Channel
 	for _, c := range f.Chans {
-		if !c.Private && !c.Archived && !c.IM && !c.MPIM {
+		if c.Member && !c.Archived && !c.IM && !c.MPIM {
 			out = append(out, c)
 		}
 	}
 	return out, nil
+}
+
+// Channel implements SlackCheck. As Slack does, it does not show a private
+// channel that the bot is not in.
+func (f *FakeSlackCheck) Channel(_ context.Context, bot, id string) (Channel, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case f.Err != nil:
+		return Channel{}, f.Err
+	case bot != f.Bot:
+		return Channel{}, ErrTokenInvalid
+	}
+	for _, c := range f.Chans {
+		if c.ID == id && (c.Member || !c.Private) {
+			return c, nil
+		}
+	}
+	return Channel{}, ErrNotFound
 }
 
 // FakeRevoker is a KeyRevoker that records the identity files it was asked

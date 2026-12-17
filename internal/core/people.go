@@ -343,12 +343,12 @@ type SlackUser struct {
 
 // SlackPeople reads the people of a workspace.
 type SlackPeople interface {
-	// Users answers the people of the workspace team, whose bot token it
-	// takes. A user with Outside set is left out. It never asks for email
-	// addresses. It answers ErrTokenInvalid when Slack refuses the token.
-	Users(ctx context.Context, botToken, team string) ([]SlackUser, error)
+	// Members answers the ids of everyone in a channel, bots too. It answers
+	// ErrNotFound when the bot cannot see the channel, and ErrTokenInvalid
+	// when Slack refuses the token.
+	Members(ctx context.Context, botToken, channel string) ([]string, error)
 	// User answers one user, or ErrNotFound. Outside is set for a user who is
-	// not a person of the workspace team.
+	// not a person of the workspace team. It never asks for email addresses.
 	User(ctx context.Context, botToken, team, id string) (SlackUser, error)
 }
 

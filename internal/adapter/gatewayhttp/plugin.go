@@ -3,6 +3,7 @@ package gatewayhttp
 import (
 	_ "embed"
 	"net/url"
+	"regexp"
 	"slices"
 
 	"github.com/quantumwake/statefs-slack/internal/core"
@@ -13,6 +14,11 @@ import (
 //
 //go:embed manifest.yaml
 var manifest string
+
+// comments are the comments of the manifest. The link that creates the app
+// leaves them out: they are half of it, and a browser or Slack may refuse a
+// long address.
+var comments = regexp.MustCompile(`(?m)^[ \t]*#.*\n|[ \t]+#.*$`)
 
 // Plugin describes the Slack plugin to a page that renders plugins from a
 // description (GET /v1/plugin). It holds no secret and nothing of any
@@ -66,9 +72,13 @@ type PeopleActions struct {
 // LinkPermissions are the calls for the permissions of a link, and the
 // permissions that there are.
 type LinkPermissions struct {
-	Get   Call         `json:"get"`
-	Set   Call         `json:"set"`
-	Items []Permission `json:"items"`
+	Get Call `json:"get"`
+	Set Call `json:"set"`
+	// Search finds people in the Slack channel of the link. A page that does
+	// not know it uses PeopleActions.Search, which looks in the channels of
+	// all links.
+	Search Call         `json:"search"`
+	Items  []Permission `json:"items"`
 }
 
 // Permission is one permission of a link.
@@ -237,7 +247,7 @@ func Description() Plugin {
 	return Plugin{
 		Name:        "slack",
 		Title:       "Slack",
-		Description: "Show statefs channels in public Slack channels, and carry replies back.",
+		Description: "Show statefs channels in Slack channels, public or private, and carry replies back.",
 		Version:     3,
 		Install: &InstallAction{
 			Label: "Add to Slack", Method: "POST", Path: "/v1/slack/install",
@@ -256,13 +266,10 @@ func Description() Plugin {
 			Connect: Action{Name: "connect", Label: "Connect", Method: "POST", Path: "/v1/slack/connect", Body: []string{"bot_token", "app_token", "enroll_url", "username"}},
 			Create: CreateApp{
 				Label: "Create the Slack app",
-				URL:   "https://api.slack.com/apps?new_app=1&manifest_yaml=" + url.QueryEscape(manifest),
+				URL:   "https://api.slack.com/apps?new_app=1&manifest_yaml=" + url.QueryEscape(comments.ReplaceAllString(manifest, "")),
 				Steps: []string{
-					"Create: pick your workspace and click Create.",
-					"Settings, Socket Mode: turn it on, and generate the app-level token (scope connections:write).",
-					"Features, Event Subscriptions: turn it on, and add message.channels, app_uninstalled and tokens_revoked to the bot events.",
-					"Features, Slash Commands: create the command /statefs. Leave the request URL empty. Then people can connect their account and ask agents.",
-					"Features, Interactivity & Shortcuts: turn it on, for the form of /statefs ask and the Approve and Refuse buttons.",
+					"Create: pick your workspace and click Create. The command /statefs, the buttons and the events come with the app.",
+					"Settings, Socket Mode: turn it on, and generate the app-level token (scope connections:write). Do this before you install the app.",
 					"Settings, Install App: Install to Workspace.",
 				},
 			},
@@ -297,12 +304,12 @@ func Description() Plugin {
 		},
 		Reasons: map[string]string{
 			"not_member":            "In Slack, type /invite @statefs in #{channel_name}",
-			"private":               "The channel #{channel_name} is private. Pick a public channel.",
+			"private":               "The channel #{channel_name} is private, and this workspace approved the Slack app before it could read private channels. Click Add to Slack again; for your own Slack app, update its manifest and install it again.",
 			"shared":                "The channel #{channel_name} is shared with another workspace. Pick another channel.",
 			"archived":              "The channel #{channel_name} is archived. Pick another channel.",
-			"direct_message":        "A direct message cannot be shown. Pick a public channel.",
+			"direct_message":        "A direct message cannot be shown. Pick a channel.",
 			"channel_taken":         "The Slack channel #{channel_name}, or the statefs channel, is already in another link.",
-			"channel_not_found":     "That is not a public channel of the Slack workspace.",
+			"channel_not_found":     "statefs cannot see that Slack channel. Type /invite @statefs in it, then try again.",
 			"no_access":             "The bridge cannot read and write this statefs channel. Give slack-gateway write access.",
 			"conversation_mismatch": "The statefs channel of this link has another name now. Remove the link and add it again.",
 			"not_found":             "The statefs channel or the Slack channel #{channel_name} was not found.",
@@ -320,7 +327,8 @@ func Description() Plugin {
 			"identity_exists":   "The name of the plugin's member is already used by another identity. Remove it or ask an operator.",
 			"not_connected":     "This organization is not connected to Slack.",
 			"channel_taken":     "That Slack channel, or that statefs channel, is already in another link.",
-			"channel_not_found": "That is not a public channel of the Slack workspace.",
+			"channel_not_found": "statefs cannot see that Slack channel, or it cannot be linked. Type /invite @statefs in it, then try again.",
+			"private":           "That channel is private, and this workspace approved the Slack app before it could read private channels. Click Add to Slack again; for your own Slack app, update its manifest and install it again.",
 			"forbidden":         "Only an admin of the organization can do this.",
 			"unauthorized":      "The token is not valid or has expired. Sign in again.",
 			// The codes of ?result=error&code=<code> on the return from Add to Slack.
@@ -335,6 +343,9 @@ func Description() Plugin {
 			"member_taken":      "Your account is connected to another Slack user. Type /statefs disconnect there first.",
 			"selection_changed": "The connection of a selected person changed. Look at the list again, and save again.",
 			"link_not_found":    "This link does not exist any more.",
+			"not_in_channel":    "A selected person is not in the Slack channel of this link. Add them to the channel in Slack, then save again.",
+			"names_loading":     "This channel is large, and statefs is still reading its names. Try again later, or search for the person's Slack member ID.",
+			"not_member":        "statefs is not in the Slack channel of this link. In Slack, type /invite @statefs in the channel.",
 			// The codes of the finish call.
 			"install_not_yours":     "Another admin started this install, so statefs did not connect Slack. To connect Slack here, click Add to Slack yourself.",
 			"finish_expired":        "This install is finished, or it waited too long. Click Add to Slack again.",
@@ -343,8 +354,9 @@ func Description() Plugin {
 		},
 		People: peopleActions(),
 		LinkPermissions: &LinkPermissions{
-			Get: Call{Method: "GET", Path: "/v1/slack/links/{conversation}/permissions"},
-			Set: Call{Method: "PUT", Path: "/v1/slack/links/{conversation}/permissions", Body: slices.Concat([]string{core.PermTalk, core.PermApprove, core.PermInstruct}, core.SubPerms)},
+			Get:    Call{Method: "GET", Path: "/v1/slack/links/{conversation}/permissions"},
+			Set:    Call{Method: "PUT", Path: "/v1/slack/links/{conversation}/permissions", Body: slices.Concat([]string{core.PermTalk, core.PermApprove, core.PermInstruct}, core.SubPerms)},
+			Search: Call{Method: "GET", Path: "/v1/slack/links/{conversation}/users?q={q}"},
 			Items: []Permission{
 				{Name: core.PermTalk, Label: "Talk", Kinds: core.PermKinds(core.PermTalk), Help: "Who can talk to an agent from this Slack channel: with /statefs ask, with a reply in its thread, or with its name at the start of a message. They must connect their statefs account first (/statefs connect)."},
 				{Name: core.PermApprove, Label: "Approve", Kinds: core.PermKinds(core.PermApprove), Help: "Who can answer an agent that asks for approval, with the buttons Approve and Refuse in this Slack channel. Give it to few people: anyone who controls their Slack account can approve. It is for normal work, not for deploys or deletes."},
@@ -363,7 +375,7 @@ func Description() Plugin {
 					{Name: "conversation_id", Label: "statefs channel id", Source: "statefs_channel_id"},
 					{Name: "channel", Label: "Slack channel", Source: "/v1/slack/channels"},
 				},
-				Notice: "Everything in this channel will be visible to everyone in your Slack workspace.",
+				Notice: "Everything in this statefs channel will be visible to everyone who can open the Slack channel; for a public one, that is your whole workspace. What people write in the Slack channel comes into statefs. The list shows the channels that statefs is in: to add one, type /invite @statefs in it.",
 				Grant:  "write", GrantKinds: core.BridgeKinds(),
 			},
 			"remove": {Label: "Stop showing", Method: "DELETE", Path: "/v1/slack/links/{conversation}", Revoke: "write"},
