@@ -291,7 +291,7 @@ func Description() Plugin {
 				"mint a new enrollment URL for it as yourself, and send the URL with the member's username. " +
 				"The new key makes you the one that the connection depends on. The old key is revoked when the directory lets your token do it (old_key_revoked in the answer).",
 		},
-		Disconnect: Action{Name: "disconnect", Label: "Disconnect", Method: "DELETE", Path: "/v1/slack", Confirm: "This ends every link and deletes the stored Slack tokens."},
+		Disconnect:      Action{Name: "disconnect", Label: "Disconnect", Method: "DELETE", Path: "/v1/slack", Confirm: "This ends every link and deletes the stored Slack tokens."},
 		OutKinds:        slices.Concat(core.TalkKinds, core.WorkKinds),
 		OutKindsDefault: slices.Clone(core.TalkKinds),
 		States: map[string]StateWord{
