@@ -64,7 +64,7 @@ func newAPI(t *testing.T, mut func(*gatewayhttp.Config)) *api {
 	// One SlackCheck serves both organizations: it picks the workspace by
 	// the token, as Slack does.
 	a.check = map[string]*core.FakeSlackCheck{
-		"ta": {Bot: "xoxb-a", App: "xapp-a", Team: core.TeamInfo{TeamID: "TA", TeamName: "Acme", BotUserID: "UA"}, Chans: []core.Channel{{ID: "C1", Name: "support", Member: true}, {ID: "C2", Name: "random"}}},
+		"ta": {Bot: "xoxb-a", App: "xapp-a", Team: core.TeamInfo{TeamID: "TA", TeamName: "Acme", BotUserID: "UA"}, Chans: []core.Channel{{ID: "C1", Name: "support", Member: true}, {ID: "C2", Name: "random"}, {ID: "G1", Name: "staff", Private: true, Member: true}}},
 		"tb": {Bot: "xoxb-b", App: "xapp-b", Team: core.TeamInfo{TeamID: "TB", TeamName: "Globex", BotUserID: "UB"}, Chans: []core.Channel{{ID: "C9", Name: "ops", Member: true}}},
 	}
 	check := byToken{a.check}
@@ -109,8 +109,12 @@ func (b byToken) CheckBot(ctx context.Context, bot string) (core.TeamInfo, error
 	return b.pick(bot).CheckBot(ctx, bot)
 }
 
-func (b byToken) PublicChannels(ctx context.Context, bot string) ([]core.Channel, error) {
-	return b.pick(bot).PublicChannels(ctx, bot)
+func (b byToken) BotChannels(ctx context.Context, bot string) ([]core.Channel, error) {
+	return b.pick(bot).BotChannels(ctx, bot)
+}
+
+func (b byToken) Channel(ctx context.Context, bot, id string) (core.Channel, error) {
+	return b.pick(bot).Channel(ctx, bot, id)
 }
 
 // enrollAny enrolls any URL that holds "good", for the slack-gateway of
@@ -299,7 +303,7 @@ func TestChannelsAndLinks(t *testing.T) {
 
 	var chans []map[string]any
 	r := a.call(t, "GET", "/v1/slack/channels", "admin-a", "")
-	if err := json.Unmarshal(r.body, &chans); err != nil || len(chans) != 2 || chans[0]["id"] != "C1" || chans[0]["name"] != "support" || chans[0]["member"] != true || chans[1]["member"] != false {
+	if err := json.Unmarshal(r.body, &chans); err != nil || len(chans) != 2 || chans[0]["id"] != "C1" || chans[0]["name"] != "support" || chans[0]["private"] != false || chans[1]["id"] != "G1" || chans[1]["private"] != true {
 		t.Fatalf("channels: %s", r.body)
 	}
 

@@ -33,7 +33,9 @@ var (
 
 // The reasons Links refuses a link (SPEC §4.1).
 var (
-	ErrPrivateChannel = errors.New("the channel is private")
+	// ErrPrivateChannel: the channel is private, and the workspace approved
+	// the Slack app before it could read private channels.
+	ErrPrivateChannel = errors.New("the channel is private, and the Slack app may not read private channels yet")
 	ErrArchived       = errors.New("the channel is archived")
 	ErrDirectMessage  = errors.New("the channel is a direct or group message")
 	ErrSharedChannel  = errors.New("the channel is shared with another workspace")
@@ -59,3 +61,13 @@ func RetryAfter(err error, def time.Duration) time.Duration {
 	}
 	return def
 }
+
+// Errors of the settings of a link's people.
+var (
+	// ErrNotInChannel: a selected person is not in the Slack channel of the
+	// link.
+	ErrNotInChannel = errors.New("not in the Slack channel of the link")
+	// ErrNamesLoading: a search found nobody, and the names of a large
+	// channel are still being read.
+	ErrNamesLoading = errors.New("the names of the channel are still being read")
+)

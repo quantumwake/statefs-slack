@@ -58,12 +58,13 @@ func TestFakeSlackCheckConformance(t *testing.T) {
 			Bot: "xoxb-1", App: "xapp-1", Team: core.TeamInfo{TeamID: "T1", TeamName: "Acme", BotUserID: "U0BOT"},
 			Chans: []core.Channel{
 				{ID: "C1", Name: "general", Member: true}, {ID: "C2", Name: "random"},
-				{ID: "G1", Name: "secret", Private: true, Member: true}, {ID: "C9", Name: "old", Archived: true},
+				{ID: "G1", Name: "secret", Private: true, Member: true}, {ID: "G2", Name: "hidden", Private: true}, {ID: "C9", Name: "old", Archived: true, Member: true},
 			},
 		}
 		return coretest.SlackCheckEnv{
 			C: f, Bot: "xoxb-1", App: "xapp-1", Team: f.Team,
-			Public:    []core.Channel{{ID: "C1", Name: "general", Member: true}, {ID: "C2", Name: "random"}},
+			In:  []core.Channel{{ID: "C1", Name: "general", Member: true}, {ID: "G1", Name: "secret", Private: true, Member: true}},
+			Out: "C2", Hidden: "G2",
 			SocketOff: func() { f.SocketOff = true },
 		}
 	})
@@ -88,7 +89,8 @@ func newGateway(t *testing.T) *gateway {
 		orgs: core.NewFakeOrgs(), sealer: core.NewFakeSealer("k1"),
 		check: &core.FakeSlackCheck{
 			Bot: "xoxb-1", App: "xapp-1", Team: core.TeamInfo{TeamID: "T1", TeamName: "Acme", BotUserID: "U0BOT"},
-			Chans: []core.Channel{{ID: "C1", Name: "support", Member: true}, {ID: "C2", Name: "random"}, {ID: "G1", Name: "secret", Private: true, Member: true}},
+			Chans: []core.Channel{{ID: "C1", Name: "support", Member: true}, {ID: "C2", Name: "random"}, {ID: "G1", Name: "secret", Private: true, Member: true}, {ID: "G2", Name: "hidden", Private: true},
+				{ID: "CSH", Name: "shared", Member: true, ExtShared: true}, {ID: "D1", IM: true, Member: true}},
 		},
 		enroll: &core.FakeEnroller{Username: core.BridgeUsername("acme"), URL: "https://d.example/enroll#en_1"},
 		clock:  core.NewFakeClock(t0),
@@ -301,8 +303,8 @@ func TestLinkAdmin(t *testing.T) {
 		g := newGateway(t)
 		_, _ = g.connect.Connect(ctx, g.who, g.req())
 		chans, err := g.links.Channels(ctx, "t1")
-		if err != nil || len(chans) != 2 {
-			t.Fatalf("Channels = %+v, %v; want the 2 public channels", chans, err)
+		if err != nil || len(chans) != 2 || chans[0].ID != "C1" || chans[1].ID != "G1" || !chans[1].Private {
+			t.Fatalf("Channels = %+v, %v; want the 2 that the bot is in and that can be linked", chans, err)
 		}
 		rec, err := g.links.Add(ctx, g.who, "talk", "C1", []string{"post.report"})
 		if err != nil || rec.ChannelName != "support" || rec.State != core.LinkPending || rec.CreatedBy != "dana" {
@@ -319,6 +321,15 @@ func TestLinkAdmin(t *testing.T) {
 			t.Fatalf("Status after Remove = %+v", st)
 		}
 	})
+	t.Run("a private channel with the bot, and a public one without it, can be linked", func(t *testing.T) {
+		g := newGateway(t)
+		_, _ = g.connect.Connect(ctx, g.who, g.req())
+		for conversation, ch := range map[string]string{"talk": "G1", "other": "C2"} {
+			if rec, err := g.links.Add(ctx, g.who, conversation, ch, nil); err != nil || rec.Channel != ch || rec.ChannelName == "" {
+				t.Errorf("Add(%s) = %+v, %v", ch, rec, err)
+			}
+		}
+	})
 	t.Run("bad input", func(t *testing.T) {
 		g := newGateway(t)
 		_, _ = g.connect.Connect(ctx, g.who, g.req())
@@ -330,8 +341,9 @@ func TestLinkAdmin(t *testing.T) {
 		if _, err := g.links.Add(ctx, g.who, "talk", "C1", []string{"post.nonsense"}); !errors.Is(err, core.ErrBadInput) {
 			t.Errorf("Add with a bad kind = %v, want ErrBadInput", err)
 		}
-		// A private channel and an unknown channel are not public channels.
-		for _, ch := range []string{"G1", "C404"} {
+		// A private channel that the bot is not in, an unknown channel, a
+		// channel shared with another workspace and a direct message.
+		for _, ch := range []string{"G2", "C404", "CSH", "D1"} {
 			if _, err := g.links.Add(ctx, g.who, "talk", ch, nil); !errors.Is(err, core.ErrNotFound) {
 				t.Errorf("Add(%s) = %v, want ErrNotFound", ch, err)
 			}
@@ -403,8 +415,8 @@ func TestFakeFailures(t *testing.T) {
 		t.Fatal("Watch")
 	}
 	c := &core.FakeSlackCheck{Err: errors.New("down")}
-	if _, err := c.PublicChannels(ctx, ""); err == nil {
-		t.Fatal("PublicChannels")
+	if _, err := c.BotChannels(ctx, ""); err == nil {
+		t.Fatal("BotChannels")
 	}
 }
 
@@ -473,7 +485,7 @@ func TestFakeSealerAndCheckEdges(t *testing.T) {
 		t.Fatalf("a default sealer: %q, %v", got, err)
 	}
 	f := &core.FakeSlackCheck{Bot: "b", App: "a"}
-	if _, err := f.PublicChannels(context.Background(), "wrong"); !errors.Is(err, core.ErrTokenInvalid) {
+	if _, err := f.BotChannels(context.Background(), "wrong"); !errors.Is(err, core.ErrTokenInvalid) {
 		t.Fatalf("%v", err)
 	}
 	if _, err := f.Check(context.Background(), "b", "wrong"); !errors.Is(err, core.ErrTokenInvalid) {

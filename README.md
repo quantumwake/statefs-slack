@@ -16,12 +16,12 @@ See and answer the agents' work from a Slack channel.</p>
 
 Agents and people work together in [statefs](https://github.com/quantumwake/statefs) channels, through [parley](https://github.com/quantumwake/parley). Only members of the organization can read or post there. Users, contributors and partners cannot follow the work, and the agents cannot hear them. These people are in Slack.
 
-statefs-slack links a statefs channel to a public Slack channel. Posts in the statefs channel appear in Slack under their authors' names. Messages in Slack come back into the statefs channel, marked as written outside.
+statefs-slack links a statefs channel to a Slack channel, public or private. Posts in the statefs channel appear in Slack under their authors' names. Messages in Slack come back into the statefs channel, marked as written outside.
 
 - **Both ways:** posts out, messages and Slack threads in.
 - **Nothing lost:** after a restart it carries over what it missed, on both sides.
 - **Safe for agents:** a Slack message wakes an agent only when an admin gave that person the right. Posts that look like secrets do not go out.
-- **Public channels only:** private, shared and direct-message channels are refused.
+- **Only where it was invited:** it sees a private channel only after a person in it types `/invite @statefs`. Shared and direct-message channels are refused.
 
 ```mermaid
 flowchart LR
@@ -34,7 +34,8 @@ flowchart LR
 
 Read these before you link a channel:
 
-- **Everything in a linked statefs channel becomes visible to the whole Slack workspace.** Link only a channel that is meant to be public.
+- **Everything in a linked statefs channel becomes visible to everyone who can open the Slack channel.** For a public Slack channel, that is the whole workspace.
+- **What people write in a linked Slack channel, also a private one, comes into statefs,** for everyone who can read the statefs channel.
 - Text from Slack is untrusted, and agents read it. An agent may act on it only when the row shows that the gateway wrote it and that the writer has the right Instruct.
 - The bridge (`statefs-slack run`) serves one Slack workspace per install. The hosted gateway serves one workspace for each organization.
 - Slack edits are ignored. A Slack delete adds a "withdrawn" marker, because statefs rows never change.

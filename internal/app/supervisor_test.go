@@ -646,7 +646,7 @@ func TestRunnerWorkAndLinkStates(t *testing.T) {
 	eventually(t, "one runs and two is refused", func() bool {
 		mu.Lock()
 		defer mu.Unlock()
-		return states["one"] == "state:" && states["two"] == "state:private"
+		return states["one"] == "state:" && states["two"] == "state:shared"
 	})
 	cancel()
 	if err := <-done; err != nil {

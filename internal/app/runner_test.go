@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -88,7 +89,7 @@ func newWorld(t *testing.T, links ...core.Link) *world {
 
 	w.slack.AddChannel(core.Channel{ID: "C1", Name: "one", Member: true})
 	w.slack.AddChannel(core.Channel{ID: "C2", Name: "two", Member: true})
-	w.slack.AddChannel(core.Channel{ID: "CP", Name: "priv", Private: true, Member: true})
+	w.slack.AddChannel(core.Channel{ID: "CP", Name: "partner", ExtShared: true, Member: true})
 	w.conv.Add("one")
 	w.conv.Add("two")
 
@@ -205,32 +206,32 @@ func TestRunsLinksAndMirrorsBothWays(t *testing.T) {
 }
 
 func TestARefusedLinkDoesNotStopTheOthers(t *testing.T) {
-	priv := core.Link{Conversation: "one", Channel: "CP"}
-	w := newWorld(t, priv, two)
+	shared := core.Link{Conversation: "one", Channel: "CP"}
+	w := newWorld(t, shared, two)
 	w.start(t)
 	eventually(t, "the public link", func() bool { return w.runner.Running() == 1 })
 	time.Sleep(150 * time.Millisecond) // several rechecks
 	if w.runner.Running() != 1 {
-		t.Fatal("the private link runs")
+		t.Fatal("the shared link runs")
 	}
 	if code, _ := w.get(t, "/readyz"); code != 200 {
 		t.Fatal("one link runs: ready")
 	}
 	_, metrics := w.get(t, "/metrics")
-	if !strings.Contains(metrics, `statefs_slack_links_refused_total{reason="private"}`) {
+	if !strings.Contains(metrics, `statefs_slack_links_refused_total{reason="shared"}`) {
 		t.Fatalf("no refusal counted:\n%s", metrics)
 	}
 	// The link is refused each time and logged once for its reason.
 	w.runner.mu.Lock()
 	defer w.runner.mu.Unlock()
-	if w.runner.state["one"] != "private" {
+	if w.runner.state["one"] != "shared" {
 		t.Fatalf("state %v", w.runner.state)
 	}
 }
 
 func TestNotReadyUntilALinkRuns(t *testing.T) {
-	priv := core.Link{Conversation: "one", Channel: "CP"}
-	w := newWorld(t, priv)
+	shared := core.Link{Conversation: "one", Channel: "CP"}
+	w := newWorld(t, shared)
 	w.start(t)
 	time.Sleep(100 * time.Millisecond)
 	code, body := w.get(t, "/readyz")
@@ -336,4 +337,16 @@ func TestMetricsFormat(t *testing.T) {
 	if strings.Contains(out, "something else") {
 		t.Error("an unknown observation was counted")
 	}
+}
+
+// A private channel that the bot is in runs as a public one does, both ways.
+func TestAPrivateChannelRuns(t *testing.T) {
+	staff := core.Link{Conversation: "one", Channel: "GSTAFF"}
+	w := newWorld(t, staff)
+	w.slack.AddChannel(core.Channel{ID: "GSTAFF", Name: "staff", Private: true, Member: true})
+	w.slack.AddUser("U1", "dana")
+	w.start(t)
+	eventually(t, "the private link", func() bool { return w.runner.Running() == 1 })
+	w.in.Enqueue(w.slack.Add(core.Message{Channel: "GSTAFF", User: "U1", Text: "from the staff", TS: core.TSOf(time.Now())}))
+	eventually(t, "the message in statefs", func() bool { return slices.Contains(rowTexts(w, "one"), "from the staff") })
 }

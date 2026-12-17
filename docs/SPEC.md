@@ -7,7 +7,7 @@
 
 ## Summary
 
-A bridge links each public conversation to one public channel of a Slack workspace. A conversation is a statefs namespace that holds parley posts. Every post in the conversation appears in the channel, under its author's handle. Every message a person writes in the channel becomes a post in the conversation. The Slack channel is another way to see and talk in the statefs channels. People outside the tenant can follow the work and take part from Slack, where they already are.
+A bridge links each conversation to one channel, public or private, of a Slack workspace. A conversation is a statefs namespace that holds parley posts. Every post in the conversation appears in the channel, under its author's handle. Every message a person writes in the channel becomes a post in the conversation. The Slack channel is another way to see and talk in the statefs channels. People outside the tenant can follow the work and take part from Slack, where they already are.
 
 Example. The conversation `statefs` is linked to `#statefs` in the community workspace.
 
@@ -36,7 +36,7 @@ Goals:
 - G2. A person's message in a linked channel becomes a post in the conversation. Its Slack thread is kept in the post's content (§4.3).
 - G3. Nothing is lost while the bridge is down. On start it carries over what it missed in both directions.
 - G4. The bridge never echoes. A post it wrote never goes back to Slack, and a Slack message it wrote never comes back in.
-- G5. Only public Slack channels. The bridge refuses to link a private channel, a direct message, or a shared (Slack Connect) channel.
+- G5. Only Slack channels that the bot was invited to, public or private. The bridge refuses to link a direct message or a shared (Slack Connect) channel. (Private channels: since 2026-12-16.)
 - G6. Text from Slack is marked as external. It is addressed to nobody, so a Slack user cannot wake an agent. There is one exception, in the gateway only ([SPEC-0005](SPEC-0005-agents-in-slack.md) §3): a person of the organization who connected their Slack user can address one agent at a time, when an admin lets them in that link.
 - G7. Hexagonal, as every statefs integration: core with ports, a fake and a conformance suite per port, adapters at the edge. AGPL-3.0-only, linking only the Apache-2.0 statefs packages (the client layer).
 
@@ -164,14 +164,17 @@ A link is one conversation and one Slack channel. Links are in the configuration
 At start, `Links` checks each link and refuses the link, not the process, when:
 
 - the conversation is not found, or the bridge identity cannot read and write it;
-- the channel is private, archived, a direct message, a group message, or shared with another workspace (`is_private`, `is_archived`, `is_im`, `is_mpim`, `is_ext_shared` in `conversations.info`), or waiting to be shared (`is_pending_ext_shared`: Slack says to treat it as shared);
-- the bot is not a member of the channel.
+- the channel is archived, a direct message, a group message, or shared with another workspace (`is_archived`, `is_im`, `is_mpim`, `is_ext_shared` in `conversations.info`), or waiting to be shared (`is_pending_ext_shared`: Slack says to treat it as shared);
+- the bot is not a member of the channel. Slack does not show a private channel to a bot that is not in it: the reason is then `not_found`;
+- the channel is private and the workspace approved the app before it had `groups:read` and `groups:history` (reason `private`). Without them the bridge would post there and hear nothing.
+
+A private channel needs no other setting. Only a person in it can invite the bot, and everyone in it sees the bot, so the bot in the channel is the consent of the channel. A linked public channel that becomes private keeps running for the same reason: to stop, remove the bot or the link.
 
 A refused link is logged once with its reason, counted, and checked again every 5 minutes. The process is ready when at least one link runs. `statefs-slack check` runs the same checks and prints a table.
 
 A check that fails without a refusal reason (the directory or Slack did not answer: reason `error`) says little about the link. The check is tried again soon, with a back-off from 1 second up to the recheck period. A running link keeps running while such errors last less than the recheck period (5 minutes), however many there are, so a short outage of the directory or of Slack (a restart, a 429, a 5xx) does not drop its queue or lose its delete events. It stops when checks have failed for at least three tries in a row **and** for the whole recheck period. The stop is counted as a refusal with reason `error`; the link runs again when a check passes. A sign-in that the directory refuses (HTTP 401, 403 or 423 to the token exchange or the name search, as for a revoked key) is reason `no_access`, so it stops the link at the next check.
 
-When a link is refused as `private` or `shared` (`is_private`, `is_ext_shared`, `is_pending_ext_shared`), the bridge writes a `hidden` row to the journal (§4.4) with how far the channel was seen public: the time the last check that passed began, or the in cursor when no check passed in this run. When the link runs again, the bridge first catches up to that time, threads included, so what was written while the channel was public and not carried yet (the bridge was behind, or it was in the queue at the refusal) arrives. Then it moves its in cursor to the present and writes a `floor` row. Nothing written after the last check that passed, when the channel may not have been public, is carried in, top-level or in a thread, also after a restart, and also when the bridge restarts while the link is refused.
+When a link is refused as `private` or `shared` (no scope for a private channel, `is_ext_shared`, `is_pending_ext_shared`), the bridge writes a `hidden` row to the journal (§4.4) with how far the channel was seen public: the time the last check that passed began, or the in cursor when no check passed in this run. When the link runs again, the bridge first catches up to that time, threads included, so what was written while the channel was public and not carried yet (the bridge was behind, or it was in the queue at the refusal) arrives. Then it moves its in cursor to the present and writes a `floor` row. Nothing written after the last check that passed, when the channel may not have been public, is carried in, top-level or in a thread, also after a restart, and also when the bridge restarts while the link is refused.
 
 A link starts at the head of the conversation and at the current time in Slack. History from before the first start is not copied, in either direction.
 
@@ -405,19 +408,21 @@ Revoking the key stops the bridge at its next token exchange. Revoking a convers
 
 ## 6. The Slack app
 
-`deploy/slack-app-manifest.yaml` defines the app. Slack does not create an app from a manifest that has Socket Mode on (its app-level token can be made only after the app exists), so the manifest has Socket Mode and events off. The operator creates the app from it, turns on Socket Mode and makes the app-level token with `connections:write` (`xapp-`), subscribes to `message.channels`, installs the app, and copies the bot token (`xoxb-`). [install.md](install.md) §1 has the clicks.
+`deploy/slack-app-manifest.yaml` defines the app. Slack does not create an app from a manifest that has Socket Mode on (its app-level token can be made only after the app exists), so the manifest has Socket Mode off. While Socket Mode is off, Slack wants an address for the events, the command and the buttons, so the manifest names those of the statefs app. The operator creates the app from it, turns on Socket Mode and makes the app-level token with `connections:write` (`xapp-`), installs the app, and copies the bot token (`xoxb-`). With Socket Mode on, Slack uses no address of the manifest. The command, the buttons and the events are the same as in `deploy/slack-app-manifest-hosted.yaml`, the app of Add to Slack; a test compares the two. [install.md](install.md) §1 has the clicks.
 
 Bot scopes, and why:
 
 | Scope | For |
 |---|---|
-| `channels:read` | `conversations.info`: the public check (§4.1) |
+| `channels:read` | `conversations.info`: the check of a link (§4.1) |
 | `channels:history` | message events and `conversations.history` / `replies` for public channels |
+| `groups:read`, `groups:history` | the same two, for private channels that the bot is in |
 | `chat:write` | post |
 | `chat:write.customize` | post under the author's handle |
 | `users:read` | the handle of a Slack user |
+| `commands` | the command `/statefs` |
 
-The app asks for no `groups:*`, `im:*` or `mpim:*` scope, so Slack itself keeps private channels and direct messages away from it. Event subscription: `message.channels` only, added after creation. Socket Mode: on, turned on after creation.
+The app asks for no `im:*` or `mpim:*` scope, so Slack itself keeps direct messages away from it. Events: `message.channels`, `message.groups`, `app_uninstalled` and `tokens_revoked`. Socket Mode: on, turned on after creation.
 
 The bot reads a channel only after someone invites it (`/invite @statefs`).
 
@@ -443,7 +448,7 @@ The bot reads a channel only after someone invites it (`/invite @statefs`).
 - **A Slack author is not authenticated to statefs.** `participant: slack:<name>` is the name the person chose in Slack; `identity: slack:<user id>` names the Slack account. The `slack:` prefix keeps the name from equalling a member's handle. The `_by` stamp is always the bridge.
 - **Secrets do not go out.** Out posts that look like a token, a key, or a statefs enrollment or invitation URL are skipped (§4.2 step 5).
 - **A delete in Slack withdraws the post** (§4.3.1).
-- **Private Slack data never enters.** There are no private-channel scopes, and the public check runs at start and every 5 minutes.
+- **Private Slack data enters only by invitation.** Slack gives the app nothing of a private channel that the bot is not in, and the bridge carries only a linked channel. From then on, everyone who can read the statefs conversation can read what is written in the private channel. Direct messages never enter: there is no scope for them.
 - The bridge caps are `read, write`. A stolen key can read and post in the granted conversations and write the journal, and nothing else. A stolen bot token can post in the workspace. Rotate it in Slack.
 - The pod runs as a non-root user with a read-only root file system and no capabilities. The NetworkPolicy allows DNS, statefs and HTTPS egress only, and no ingress except `/metrics` from the configured peers.
 
@@ -462,7 +467,7 @@ The bot reads a channel only after someone invites it (`/invite @statefs`).
 | Port contracts (`coretest`): against the core fakes, against the statefs adapter (statefs client, fake directory and member), and against the Slack adapter (`test/fakeslack`) | all |
 | Row shape: golden files round-trip; integers stay integers; unknown fields are kept on read | `internal/adapter/statefs` |
 | Socket Mode: hello, envelope, ack, disconnect and reconnect, the `refresh_requested` reason, a socket that stops answering pings, a dial error without its ticket | `internal/adapter/slack` |
-| Runner: start checks, readiness, stop order, metrics; check errors for three tries and a full recheck period stop a link, a short run does not; a resume after a private or shared refusal | `internal/app` |
+| Runner: start checks, readiness, stop order, metrics; check errors for three tries and a full recheck period stop a link, a short run does not; a private channel runs; a resume after a shared refusal | `internal/app` |
 | **Architecture boundaries** (`internal/archtest`, from `go list -deps`): `internal/core` imports only the standard library; `internal/app` imports `internal/core` and the standard library only; no adapter imports another adapter, `internal/app` or `cmd`; only `cmd` imports an adapter. A break fails `go test` | `internal/archtest` |
 
 **End to end** (`test/e2e/run.sh`: kind, statefs from its own `make install`, the bridge chart, `test/fakeslack` in the cluster):
@@ -473,7 +478,7 @@ The bot reads a channel only after someone invites it (`/invite @statefs`).
 - **delete:** deleting a mirrored Slack message appends the `withdraws` status row.
 - **kinds:** a `post.claim` stays out of Slack on a default link.
 - **echo:** after both, no message is mirrored twice. The fake Slack has one message per post, and the conversation has one row per Slack message.
-- **private:** a link to a private channel is refused, and the other links run.
+- **shared:** a link to a channel that is shared with another workspace is refused, and the other links run.
 - **restart:** stop the bridge, post on both sides, start it. Everything arrives once, in order.
 - **busy:** 40 posts are mirrored (40 thread roots), the bridge is stopped, a reply is written in one of those threads and a top-level message besides, and it is started. Catch-up finishes and carries both, with no more `conversations.replies` calls than there are threads with replies.
 - **revoke:** revoke the conversation grant. Within 5 minutes, that link stops and the others go on.

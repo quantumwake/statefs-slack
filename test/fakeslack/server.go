@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -92,6 +93,7 @@ type Server struct {
 	sent      map[string]bool
 	waiting   map[string]chan string // envelope → who waits for its ack (envelope.go)
 	scopes    string                 // the scopes of the bot token
+	members   map[string][]string    // channel → its people; none: everyone
 	connected int                    // connections made so far
 	closed    bool
 	stalled   bool           // new connections send hello, then never read (no pongs)
@@ -132,8 +134,8 @@ func NewHandlerServer() *Server {
 		team: "T0FAKE", botUser: "U0BOT", botID: "B0BOT",
 		channels: map[string]Channel{}, users: map[string]User{},
 		messages: map[string][]Message{}, acked: map[string]bool{}, sent: map[string]bool{},
-		waiting: map[string]chan string{}, scopes: "channels:read,channels:history,chat:write,chat:write.customize,users:read,commands",
-		calls: map[string]int{}, codes: map[string]bool{}, slug: "fake",
+		waiting: map[string]chan string{}, scopes: "channels:read,channels:history,groups:read,groups:history,chat:write,chat:write.customize,users:read,commands",
+		members: map[string][]string{}, calls: map[string]int{}, codes: map[string]bool{}, slug: "fake",
 	}
 }
 
@@ -438,7 +440,8 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/auth.test", s.web(s.authTest))
 	mux.HandleFunc("/api/conversations.info", s.web(s.convInfo))
-	mux.HandleFunc("/api/conversations.list", s.web(s.convList))
+	mux.HandleFunc("/api/users.conversations", s.web(s.botConversations))
+	mux.HandleFunc("/api/conversations.members", s.web(s.convMembers))
 	mux.HandleFunc("/api/conversations.history", s.web(s.convHistory))
 	mux.HandleFunc("/api/conversations.replies", s.web(s.convReplies))
 	mux.HandleFunc("/api/users.info", s.web(s.usersInfo))
@@ -524,18 +527,26 @@ func (s *Server) name() string {
 	return s.teamName
 }
 
-// convList is conversations.list: the channels of the types asked for
-// (public_channel by default), with cursor paging of limit channels.
-func (s *Server) convList(w http.ResponseWriter, p map[string]string) {
+// botConversations is users.conversations with a bot token: the channels
+// that the bot is in, of the types asked for (public_channel by default),
+// with cursor paging of limit channels. As in Slack, private_channel needs
+// groups:read, and a channel does not say is_member.
+func (s *Server) botConversations(w http.ResponseWriter, p map[string]string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	types := p["types"]
 	if types == "" {
 		types = "public_channel"
 	}
+	if strings.Contains(types, "private_channel") && !s.scoped("groups:read") {
+		fail(w, "missing_scope")
+		return
+	}
 	var all []Channel
 	for _, c := range s.channels {
 		switch {
+		case !c.Member:
+			continue
 		case c.Private && !strings.Contains(types, "private_channel"):
 			continue
 		case !c.Private && !strings.Contains(types, "public_channel"):
@@ -543,6 +554,7 @@ func (s *Server) convList(w http.ResponseWriter, p map[string]string) {
 		case c.Archived && p["exclude_archived"] == "true":
 			continue
 		}
+		c.Member = false
 		all = append(all, c)
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].ID < all[j].ID })
@@ -563,12 +575,68 @@ func (s *Server) convList(w http.ResponseWriter, p map[string]string) {
 func (s *Server) convInfo(w http.ResponseWriter, p map[string]string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	c, ok := s.channels[p["channel"]]
+	c, ok := s.visible(w, p["channel"])
 	if !ok {
-		fail(w, "channel_not_found")
 		return
 	}
 	reply(w, map[string]any{"ok": true, "channel": c})
+}
+
+// scoped tells if the bot token has a scope; s.mu is held.
+func (s *Server) scoped(scope string) bool {
+	return slices.Contains(strings.Split(s.scopes, ","), scope)
+}
+
+// visible answers a channel that the bot can see, or fails the call as Slack
+// does: a private channel needs groups:read and the bot in it. s.mu is held.
+func (s *Server) visible(w http.ResponseWriter, id string) (Channel, bool) {
+	c, ok := s.channels[id]
+	switch {
+	case ok && c.Private && !s.scoped("groups:read"):
+		fail(w, "missing_scope")
+	case !ok || c.Private && !c.Member:
+		fail(w, "channel_not_found")
+	default:
+		return c, true
+	}
+	return Channel{}, false
+}
+
+// SetMembers sets the people of a channel. A channel with none set has
+// everyone in it.
+func (s *Server) SetMembers(channel string, users ...string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.members[channel] = users
+}
+
+// convMembers is conversations.members, with cursor paging of limit ids.
+func (s *Server) convMembers(w http.ResponseWriter, p map[string]string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c, ok := s.visible(w, p["channel"])
+	if !ok {
+		return
+	}
+	ids, set := s.members[c.ID]
+	if !set {
+		for id := range s.users {
+			ids = append(ids, id)
+		}
+	}
+	ids = slices.Sorted(slices.Values(ids))
+	start, _ := strconv.Atoi(p["cursor"])
+	limit, _ := strconv.Atoi(p["limit"])
+	if limit <= 0 {
+		limit = 100
+	}
+	start = min(start, len(ids))
+	end := min(start+limit, len(ids))
+	next := ""
+	if end < len(ids) {
+		next = strconv.Itoa(end)
+	}
+	reply(w, map[string]any{"ok": true, "members": append([]string{}, ids[start:end]...), "response_metadata": map[string]any{"next_cursor": next}})
 }
 
 func (s *Server) usersInfo(w http.ResponseWriter, p map[string]string) {

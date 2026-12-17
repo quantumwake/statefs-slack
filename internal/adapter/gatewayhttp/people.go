@@ -28,6 +28,7 @@ func (h *Handler) peopleRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("GET /v1/slack/people", h.authed(h.listPeople))
 	mux.HandleFunc("DELETE /v1/slack/people/{slack_user}", h.authed(h.removePerson))
 	mux.HandleFunc("GET /v1/slack/users", h.authed(h.searchUsers))
+	mux.HandleFunc("GET /v1/slack/links/{conversation}/users", h.authed(h.searchUsers))
 	mux.HandleFunc("GET /v1/slack/links/{conversation}/permissions", h.authed(h.permissions))
 	mux.HandleFunc("PUT /v1/slack/links/{conversation}/permissions", h.authed(h.setPermissions))
 	if h.addToSlack() {
@@ -79,6 +80,12 @@ func (h *Handler) peopleError(w http.ResponseWriter, err error) bool {
 		writeError(w, http.StatusConflict, "member_taken", "this account is connected to another Slack user")
 	case errors.Is(err, core.ErrSelectionChanged):
 		writeError(w, http.StatusConflict, "selection_changed", "the connection of a selected person changed; read the settings again")
+	case errors.Is(err, core.ErrNotInChannel):
+		writeError(w, http.StatusConflict, "not_in_channel", "a selected person is not in the Slack channel of this link")
+	case errors.Is(err, core.ErrNamesLoading):
+		writeError(w, http.StatusConflict, "names_loading", "nobody found yet: the names of this large channel are still being read")
+	case errors.Is(err, core.ErrNotMember):
+		writeError(w, http.StatusConflict, "not_member", "the app is not in the Slack channel of this link")
 	case errors.Is(err, core.ErrNotFound):
 		writeError(w, http.StatusNotFound, "link_not_found", "there is no such link")
 	case errors.Is(err, core.ErrRateLimited):
@@ -140,8 +147,10 @@ func (h *Handler) removePerson(w http.ResponseWriter, r *http.Request, who core.
 	w.WriteHeader(http.StatusNoContent)
 }
 
+// searchUsers serves both searches: in the channel of the link that the path
+// names, and, with no link in the path, in the channels of all links.
 func (h *Handler) searchUsers(w http.ResponseWriter, r *http.Request, who core.Principal) {
-	users, err := h.cfg.People.Search(r.Context(), who, r.URL.Query().Get("q"))
+	users, err := h.cfg.People.Search(r.Context(), who, r.PathValue("conversation"), r.URL.Query().Get("q"))
 	if h.peopleError(w, err) {
 		return
 	}

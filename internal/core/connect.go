@@ -247,22 +247,49 @@ func (a *LinkAdmin) connected(ctx context.Context, tenant string) (Org, error) {
 	return org, nil
 }
 
-// Channels answers the public channels of the organization's workspace.
-// It opens the bot token for this one call, in memory.
-func (a *LinkAdmin) Channels(ctx context.Context, tenant string) ([]Channel, error) {
+// botToken opens the bot token of a connected organization, for one call.
+func (a *LinkAdmin) botToken(ctx context.Context, tenant string) (string, error) {
 	org, err := a.connected(ctx, tenant)
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	bot, err := a.sealer.Open(org.Tenant, FieldBotToken, org.SealedBotToken)
 	if err != nil {
-		return nil, fmt.Errorf("open the bot token: %w", err)
+		return "", fmt.Errorf("open the bot token: %w", err)
 	}
-	return a.check.PublicChannels(ctx, string(bot))
+	return string(bot), nil
+}
+
+// Channels answers the channels of the organization's workspace that the
+// bot is in and that can be linked.
+func (a *LinkAdmin) Channels(ctx context.Context, tenant string) ([]Channel, error) {
+	bot, err := a.botToken(ctx, tenant)
+	if err != nil {
+		return nil, err
+	}
+	chans, err := a.check.BotChannels(ctx, bot)
+	return slices.DeleteFunc(chans, func(ch Channel) bool { return LinkableChannel(ch) != nil }), err
+}
+
+// linkable answers a channel that a link may name. A public channel that the
+// bot is not in is one: the worker joins it, or says not_member.
+func (a *LinkAdmin) linkable(ctx context.Context, tenant, id string) (Channel, error) {
+	bot, err := a.botToken(ctx, tenant)
+	if err != nil {
+		return Channel{}, err
+	}
+	ch, err := a.check.Channel(ctx, bot, id)
+	if err != nil {
+		return Channel{}, err
+	}
+	if err := LinkableChannel(ch); err != nil && (ch.Private || !errors.Is(err, ErrNotMember)) {
+		return Channel{}, fmt.Errorf("%w: %s cannot be linked: %w", ErrNotFound, id, err)
+	}
+	return ch, nil
 }
 
 // Add stores a link of a conversation (by name) and a Slack channel (by
-// id). The channel must be a public channel of the workspace. The worker
+// id). The channel must be one that the bot can see. The worker
 // checks the rest and reports the state. Adding the link of a
 // conversation again replaces it.
 func (a *LinkAdmin) Add(ctx context.Context, who Principal, conversation, channel string, kinds []string) (LinkRecord, error) {
@@ -290,18 +317,9 @@ func (a *LinkAdmin) AddByID(ctx context.Context, who Principal, conversation, co
 			return LinkRecord{}, fmt.Errorf("%w: %q is not \"all\" or a post kind", ErrBadInput, k)
 		}
 	}
-	chans, err := a.Channels(ctx, who.Tenant)
+	found, err := a.linkable(ctx, who.Tenant, channel)
 	if err != nil {
 		return LinkRecord{}, err
-	}
-	var found *Channel
-	for i := range chans {
-		if chans[i].ID == channel {
-			found = &chans[i]
-		}
-	}
-	if found == nil {
-		return LinkRecord{}, fmt.Errorf("%w: %s is not a public channel of the workspace", ErrNotFound, channel)
 	}
 	existing, err := a.orgs.Links(ctx, who.Tenant)
 	if err != nil {

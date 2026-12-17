@@ -2,6 +2,7 @@ package main
 
 import (
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -71,13 +72,13 @@ func TestHostedManifestMatchesTheGateway(t *testing.T) {
 		t.Errorf("bot scopes = %v, want %v (appScopes)", got, wantScopes)
 	}
 	for _, s := range got {
-		if strings.HasPrefix(s, "groups:") || strings.HasPrefix(s, "im:") || strings.HasPrefix(s, "mpim:") {
-			t.Errorf("the scope %s reaches private channels or direct messages", s)
+		if strings.HasPrefix(s, "im:") || strings.HasPrefix(s, "mpim:") {
+			t.Errorf("the scope %s reaches direct messages", s)
 		}
 	}
 	events := slices.Clone(m.Settings.Events.Bot)
 	slices.Sort(events)
-	if !slices.Equal(events, []string{"app_uninstalled", "message.channels", "tokens_revoked"}) {
+	if !slices.Equal(events, []string{"app_uninstalled", "message.channels", "message.groups", "tokens_revoked"}) {
 		t.Errorf("bot_events = %v", events)
 	}
 	if m.Settings.SocketMode || m.Settings.TokenRotation || m.Settings.OrgDeploy {
@@ -85,5 +86,45 @@ func TestHostedManifestMatchesTheGateway(t *testing.T) {
 	}
 	if m.Display.Name != "statefs" {
 		t.Errorf("name = %q", m.Display.Name)
+	}
+}
+
+// A workspace gets the same app from both manifests: the one of Add to Slack
+// (HTTPS) and the one of an app of its own (Socket Mode). Only what the way
+// of the install needs is different: the redirect address, and
+// channels:join, which the bridge uses for Add to Slack alone.
+func TestBothManifestsGiveTheSameApp(t *testing.T) {
+	read := func(file string) map[string]any {
+		t.Helper()
+		raw, err := os.ReadFile("../../deploy/" + file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var m map[string]any
+		if err := yaml.Unmarshal(raw, &m); err != nil {
+			t.Fatal(err)
+		}
+		return m
+	}
+	hosted, own := read("slack-app-manifest-hosted.yaml"), read("slack-app-manifest.yaml")
+	for _, part := range []string{"features", "settings", "display_information"} {
+		if !reflect.DeepEqual(hosted[part], own[part]) {
+			t.Errorf("%s differs:\nhosted %v\nown    %v", part, hosted[part], own[part])
+		}
+	}
+	scopes := func(m map[string]any) []string {
+		var out []string
+		for _, s := range m["oauth_config"].(map[string]any)["scopes"].(map[string]any)["bot"].([]any) {
+			if s != "channels:join" {
+				out = append(out, s.(string))
+			}
+		}
+		return out
+	}
+	if h, o := scopes(hosted), scopes(own); !slices.Equal(h, o) {
+		t.Errorf("the scopes differ:\nhosted %v\nown    %v", h, o)
+	}
+	if commands := own["features"].(map[string]any)["slash_commands"].([]any); len(commands) != 1 {
+		t.Errorf("the app of one's own has the commands %v", commands)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -13,31 +14,31 @@ import (
 	"github.com/quantumwake/statefs-slack/test/fakeslack"
 )
 
-func TestUsersReadsEveryPage(t *testing.T) {
+func TestMembersReadsTheChannelOnly(t *testing.T) {
 	fs, _ := newWorld(t)
-	for i := range 450 {
-		fs.AddUser(fakeslack.User{ID: fmt.Sprintf("U%03d", i), Name: "n", RealName: "Real", DisplayName: fmt.Sprintf("p%d", i), Image: "https://img/x"})
+	ids := make([]string, 2500)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("U%04d", i)
 	}
-	fs.AddUser(fakeslack.User{ID: "UBOT1", DisplayName: "bot", Bot: true})
-	fs.AddUser(fakeslack.User{ID: "UGONE", DisplayName: "gone", Deleted: true})
-	fs.AddUser(fakeslack.User{ID: "USLACKBOT", DisplayName: "Slackbot"})
+	fs.SetMembers("C1", ids...)
+	fs.AddChannel(fakeslack.Channel{ID: "C2", Name: "two", Member: true})
+	fs.SetMembers("C2", "U0001")
 	k := NewChecker(CheckerConfig{APIURL: fs.URL})
-	got, err := k.Users(bg, "xoxb-1", fs.Team())
-	if err != nil || len(got) != 450 || fs.Calls()["users.list"] != 3 {
-		t.Fatalf("Users = %d people in %d calls, %v", len(got), fs.Calls()["users.list"], err)
+	got, err := k.Members(bg, "xoxb-1", "C1")
+	if err != nil || !slices.Equal(got, ids) || fs.Calls()["conversations.members"] != 3 {
+		t.Fatalf("Members = %d people in %d calls, %v", len(got), fs.Calls()["conversations.members"], err)
 	}
-	if want := (core.SlackUser{ID: "U000", Name: "p0", RealName: "Real", Picture: "https://img/x"}); got[0] != want {
-		t.Fatalf("%+v", got[0])
+	if got, err := k.Members(bg, "xoxb-1", "C2"); err != nil || !slices.Equal(got, []string{"U0001"}) {
+		t.Fatalf("Members of another channel = %v, %v", got, err)
 	}
-	// everybody of another workspace is outside
-	if got, err := k.Users(bg, "xoxb-1", "TOTHER"); err != nil || len(got) != 0 {
-		t.Fatalf("Users for another workspace = %d, %v", len(got), err)
+	if _, err := k.Members(bg, "xoxb-1", "C404"); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("Members of no channel = %v", err)
 	}
 	fs.RevokeBot()
-	if _, err := k.Users(bg, "xoxb-1", fs.Team()); !errors.Is(err, core.ErrTokenInvalid) {
+	if _, err := k.Members(bg, "xoxb-1", "C1"); !errors.Is(err, core.ErrTokenInvalid) {
 		t.Fatalf("with a revoked token = %v", err)
 	}
-	if _, err := k.User(bg, "xoxb-1", fs.Team(), "U001"); !errors.Is(err, core.ErrTokenInvalid) {
+	if _, err := k.User(bg, "xoxb-1", fs.Team(), "U0001"); !errors.Is(err, core.ErrTokenInvalid) {
 		t.Fatalf("with a revoked token = %v", err)
 	}
 }

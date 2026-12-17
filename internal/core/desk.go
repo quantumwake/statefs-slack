@@ -30,26 +30,13 @@ type PeopleDesk struct {
 	inbox   Inbox
 	socket  bool // it serves the workspaces that have their own Slack app
 
-	mu     sync.Mutex
-	cached map[string]*userList // tenant and workspace → its people
-}
-
-// userList is the people of one workspace, read at most once every
-// usersTTL. Its lock lets one request read while the others wait.
-type userList struct {
-	mu    sync.Mutex
-	at    time.Time
-	users []SlackUser
+	mu      sync.Mutex
+	rosters map[string]*roster // tenant and workspace → its people
 }
 
 const (
 	// connectTTL is how long a connect link works.
 	connectTTL = 10 * time.Minute
-	// usersTTL is how long the people of a workspace are kept: Slack limits
-	// users.list.
-	usersTTL = 10 * time.Minute
-	// maxUserLists bounds the workspaces whose people are kept.
-	maxUserLists = 200
 	// maxFound is the most people that one search answers.
 	maxFound = 20
 	// maxSelected bounds the selected people of a link.
@@ -61,8 +48,8 @@ const (
 func NewPeopleDesk(orgs Orgs, people People, sealer Sealer, slack SlackPeople, member MemberCheck, replier Replier, link func(code, org string) string, clock Clock) *PeopleDesk {
 	return &PeopleDesk{
 		orgs: orgs, people: people, sealer: sealer, slack: slack, member: member, replier: replier, link: link, clock: clock,
-		random: func(b []byte) error { _, err := rand.Read(b); return err },
-		cached: map[string]*userList{},
+		random:  func(b []byte) error { _, err := rand.Read(b); return err },
+		rosters: map[string]*roster{},
 	}
 }
 
@@ -519,23 +506,16 @@ func (d *PeopleDesk) List(ctx context.Context, who Principal) ([]ConnectedPerson
 	if err != nil || len(people) == 0 {
 		return nil, err
 	}
-	names := d.names(ctx, org)
+	ids := make([]string, len(people))
+	for i, p := range people {
+		ids[i] = p.SlackUser
+	}
+	names := d.names(ctx, org, ids)
 	out := make([]ConnectedPerson, len(people))
 	for i, p := range people {
 		out[i] = ConnectedPerson{Person: p, Name: names[p.SlackUser].Name, Picture: names[p.SlackUser].Picture}
 	}
 	return out, nil
-}
-
-// names answers the people of the workspace by id. Names are a help for
-// the admin: when Slack does not answer, the ids still show.
-func (d *PeopleDesk) names(ctx context.Context, org Org) map[string]SlackUser {
-	by := map[string]SlackUser{}
-	users, _ := d.users(ctx, org)
-	for _, u := range users {
-		by[u.ID] = u
-	}
-	return by
 }
 
 // Remove ends the connection of a Slack user.
@@ -545,94 +525,6 @@ func (d *PeopleDesk) Remove(ctx context.Context, who Principal, slackUser string
 		return err
 	}
 	return d.people.DeletePerson(ctx, org.Tenant, org.TeamID, slackUser, "")
-}
-
-// FoundUser is a person of a search, with the member they are connected to
-// ("" for none).
-type FoundUser struct {
-	SlackUser
-	Member string
-}
-
-// Search answers the people of the workspace whose name holds q, or whose
-// id is q, ordered by name, at most 20.
-func (d *PeopleDesk) Search(ctx context.Context, who Principal, q string) ([]FoundUser, error) {
-	q = strings.ToLower(strings.TrimSpace(q))
-	if q == "" || len(q) > 100 {
-		return nil, fmt.Errorf("%w: q is a part of a name", ErrBadInput)
-	}
-	org, err := d.org(ctx, who.Tenant)
-	if err != nil {
-		return nil, err
-	}
-	users, err := d.users(ctx, org)
-	if err != nil {
-		return nil, err
-	}
-	var out []FoundUser
-	for _, u := range users {
-		if strings.ToLower(u.ID) == q || strings.Contains(strings.ToLower(u.Name), q) || strings.Contains(strings.ToLower(u.RealName), q) {
-			out = append(out, FoundUser{SlackUser: u})
-		}
-	}
-	slices.SortFunc(out, func(x, y FoundUser) int {
-		if c := strings.Compare(strings.ToLower(x.Name), strings.ToLower(y.Name)); c != 0 {
-			return c
-		}
-		return strings.Compare(x.ID, y.ID)
-	})
-	if len(out) > maxFound {
-		out = out[:maxFound]
-	}
-	return d.withMembers(ctx, org, out)
-}
-
-// withMembers fills in who each user is connected to.
-func (d *PeopleDesk) withMembers(ctx context.Context, org Org, users []FoundUser) ([]FoundUser, error) {
-	people, err := d.people.PeopleOf(ctx, org.Tenant, org.TeamID)
-	if err != nil {
-		return nil, err
-	}
-	by := map[string]string{}
-	for _, p := range people {
-		by[p.SlackUser] = p.Member
-	}
-	for i := range users {
-		users[i].Member = by[users[i].ID]
-	}
-	return users, nil
-}
-
-// users answers the people of an organization's workspace, from memory when
-// they were read in the last 10 minutes.
-func (d *PeopleDesk) users(ctx context.Context, org Org) ([]SlackUser, error) {
-	key := org.Tenant + "\x00" + org.TeamID
-	d.mu.Lock()
-	l := d.cached[key]
-	if l == nil {
-		if len(d.cached) >= maxUserLists {
-			clear(d.cached)
-		}
-		l = &userList{}
-		d.cached[key] = l
-	}
-	d.mu.Unlock()
-
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	if !l.at.IsZero() && d.clock.Now().Sub(l.at) < usersTTL {
-		return l.users, nil
-	}
-	bot, err := d.botToken(org)
-	if err != nil {
-		return nil, err
-	}
-	users, err := d.slack.Users(ctx, bot, org.TeamID)
-	if err != nil {
-		return nil, err
-	}
-	l.users, l.at = users, d.clock.Now()
-	return users, nil
 }
 
 // SelectedUser is a selected person as an admin's page shows them.
@@ -660,27 +552,24 @@ func (d *PeopleDesk) Permissions(ctx context.Context, who Principal, conversatio
 	if err != nil {
 		return nil, err
 	}
-	out, selected := map[string]TalkView{}, 0
+	out, selected := map[string]TalkView{}, []string(nil)
 	for _, perm := range linkPerms {
 		s, err := d.people.Permission(ctx, org.Tenant, conversation, perm)
 		if err != nil {
 			return nil, err
 		}
 		out[perm] = TalkView{TalkSettings: s}
-		selected += len(s.People)
+		selected = append(selected, slackUsers(s.People)...)
 	}
-	if selected == 0 {
+	if len(selected) == 0 {
 		return out, nil
 	}
-	people, err := d.people.PeopleOf(ctx, org.Tenant, org.TeamID)
+	now, err := d.connected(ctx, org)
 	if err != nil {
 		return nil, err
 	}
-	now := map[string]string{}
-	for _, p := range people {
-		now[p.SlackUser] = p.Member
-	}
-	names := d.names(ctx, org)
+	slices.Sort(selected)
+	names := d.names(ctx, org, slices.Compact(selected))
 	for perm, view := range out {
 		for _, t := range view.People {
 			u := names[t.SlackUser]
@@ -759,7 +648,8 @@ func (d *PeopleDesk) SetPermissions(ctx context.Context, who Principal, conversa
 }
 
 // known checks that each selected person is selected already or is a person
-// of the workspace.
+// in the Slack channel of the link. A person whose name is not read yet
+// passes: they are in the channel, and a bot or a guest can never connect.
 func (d *PeopleDesk) known(ctx context.Context, org Org, conversation, perm string, people []TalkPerson) error {
 	if len(people) == 0 {
 		return nil
@@ -768,14 +658,31 @@ func (d *PeopleDesk) known(ctx context.Context, org Org, conversation, perm stri
 	if err != nil {
 		return err
 	}
-	users, err := d.users(ctx, org)
+	kept := slackUsers(old.People)
+	added := slices.DeleteFunc(slackUsers(people), func(id string) bool { return slices.Contains(kept, id) })
+	if len(added) == 0 {
+		return nil
+	}
+	channels, err := d.channelsOf(ctx, org, conversation)
 	if err != nil {
 		return err
 	}
-	for _, p := range people {
-		kept := slices.ContainsFunc(old.People, func(o TalkPerson) bool { return o.SlackUser == p.SlackUser })
-		if !kept && !slices.ContainsFunc(users, func(u SlackUser) bool { return u.ID == p.SlackUser }) {
-			return fmt.Errorf("%w: %s is not a person of the workspace", ErrBadInput, p.SlackUser)
+	members, err := d.channelMembers(ctx, org, channels[0])
+	if err != nil {
+		return err
+	}
+	for _, id := range added {
+		if !slices.Contains(members, id) {
+			return fmt.Errorf("%s: %w", id, ErrNotInChannel)
+		}
+	}
+	users, _, err := d.peopleOf(ctx, org, added)
+	if err != nil {
+		return err
+	}
+	for _, id := range added {
+		if users[id].Outside {
+			return fmt.Errorf("%w: %s is not a person of the workspace", ErrBadInput, id)
 		}
 	}
 	return nil
@@ -799,7 +706,6 @@ func (d *PeopleDesk) note(ctx context.Context, org Org, who Principal, conversat
 		return
 	}
 	var parts []string
-	var names map[string]SlackUser
 	for _, perm := range linkPerms {
 		old, ok := before[perm]
 		if !ok {
@@ -812,10 +718,7 @@ func (d *PeopleDesk) note(ctx context.Context, org Org, who Principal, conversat
 		if err != nil || !changedWho(old, s) {
 			continue
 		}
-		if names == nil {
-			names = d.names(ctx, org)
-		}
-		parts = append(parts, permLabels[perm]+" is now for "+whoText(s, names)+".")
+		parts = append(parts, permLabels[perm]+" is now for "+whoText(s, d.names(ctx, org, slackUsers(s.People)))+".")
 	}
 	if len(parts) == 0 {
 		return

@@ -47,10 +47,11 @@ func NewLinks(c Conversations, s Slack) *Links { return &Links{conv: c, slack: s
 // not show, and ErrDirectMessage, ErrPrivateChannel, ErrSharedChannel,
 // ErrArchived and ErrNotMember for the channel.
 //
-// A channel is public only when Slack says it is not private, not a
-// direct or group message, not shared with another workspace and not
-// archived, and the bot is in it. The bridge's own Slack app also has no
-// scope for private channels (SPEC §6), so this check is the second lock.
+// A channel, public or private, can be linked when it is not a direct or
+// group message, not shared with another workspace and not archived, and the
+// bot is in it. Only a person of a private channel can invite the bot, so
+// the bot in it is that channel's consent. ErrPrivateChannel comes from the
+// Slack adapter: the app has no scope for private channels.
 func (k *Links) Check(ctx context.Context, l Link) (Link, error) {
 	var id string
 	var err error
@@ -68,10 +69,10 @@ func (k *Links) Check(ctx context.Context, l Link) (Link, error) {
 	if err != nil {
 		return l, fmt.Errorf("channel %s: %w", l.Channel, err)
 	}
-	err = PublicChannel(ch)
-	if errors.Is(err, ErrNotMember) && k.joinOnce(ctx, l.Channel) {
+	err = LinkableChannel(ch)
+	if errors.Is(err, ErrNotMember) && !ch.Private && k.joinOnce(ctx, l.Channel) {
 		if ch, cerr := k.slack.Channel(ctx, l.Channel); cerr == nil {
-			err = PublicChannel(ch)
+			err = LinkableChannel(ch)
 		}
 	}
 	if err != nil {
@@ -94,13 +95,11 @@ func (k *Links) joinOnce(ctx context.Context, channel string) bool {
 	return !again && j.Join(ctx, channel) == nil
 }
 
-// PublicChannel answers why a channel may not be linked, or nil.
-func PublicChannel(ch Channel) error {
+// LinkableChannel answers why a channel may not be linked, or nil.
+func LinkableChannel(ch Channel) error {
 	switch {
 	case ch.IM || ch.MPIM:
 		return ErrDirectMessage
-	case ch.Private:
-		return ErrPrivateChannel
 	case ch.ExtShared || ch.PendingExtShared:
 		return ErrSharedChannel
 	case ch.Archived:

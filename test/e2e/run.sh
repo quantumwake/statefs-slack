@@ -19,7 +19,8 @@
 #   kinds    a post.claim stays out of Slack on a default link
 #   echo     after all that, one Slack message per post and one row per
 #            Slack message, and no event id twice
-#   private  a link to a private channel is refused, and the others run
+#   shared   a link to a channel shared with another workspace is refused,
+#            and the others run
 #   restart  the bridge is stopped, both sides get new messages, and it is
 #            started: everything arrives once, in order
 #   busy     40 posts are mirrored (40 thread roots), the bridge is stopped,
@@ -34,7 +35,7 @@
 #   STATEFS_DIR=../statefs test/e2e/run.sh down            # delete the cluster
 #
 # Steps: up dns image fake identity chart out in thread delete kinds echo
-# private restart busy revoke (in that order), and logs (for a failed run) and
+# shared restart busy revoke (in that order), and logs (for a failed run) and
 # down. The scenario steps share the cluster's state: run them in order.
 #
 # SAFETY. This script never reads ~/.kube/config or the KUBECONFIG of the
@@ -68,12 +69,12 @@ names() {
   RUN=$(cat "$RUNFILE" 2>/dev/null || echo 0)
   TALK=e2e-talk-$RUN
   TWO=e2e-two-$RUN
-  PRIV=e2e-priv-$RUN
+  SHARED=e2e-shared-$RUN
 }
 names
 CH_TALK=C0E2ETALK
 CH_TWO=C0E2ETWO
-CH_PRIV=C0E2EPRIV         # a private channel
+CH_SHARED=C0E2ESHARED     # a channel shared with another workspace (Slack Connect)
 USER_DANA=U07DANA
 TEAM=T0FAKE
 TOKENS=statefs-slack-tokens
@@ -225,9 +226,9 @@ step_fake() {
   ensure_fake
   slack_post /control/channel "{\"id\":\"$CH_TALK\",\"name\":\"talk\",\"is_member\":true}" >/dev/null
   slack_post /control/channel "{\"id\":\"$CH_TWO\",\"name\":\"two\",\"is_member\":true}" >/dev/null
-  slack_post /control/channel "{\"id\":\"$CH_PRIV\",\"name\":\"secret\",\"is_private\":true,\"is_member\":true}" >/dev/null
+  slack_post /control/channel "{\"id\":\"$CH_SHARED\",\"name\":\"partner\",\"is_ext_shared\":true,\"is_member\":true}" >/dev/null
   slack_post /control/user "{\"id\":\"$USER_DANA\",\"name\":\"dana\",\"real_name\":\"Dana Fox\",\"display_name\":\"dana\"}" >/dev/null
-  echo "channels $CH_TALK, $CH_TWO and the private $CH_PRIV; user $USER_DANA"
+  echo "channels $CH_TALK, $CH_TWO and the shared $CH_SHARED; user $USER_DANA"
 }
 
 # ---- identity: the service identity, the conversations, the grants ---------------------------
@@ -244,11 +245,11 @@ step_identity() {
   admin member "$IDENTITY"
   kubectl create namespace "$NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   local c
-  for c in "$TALK" "$TWO" "$PRIV"; do admin conversation "$c" >/dev/null; done
+  for c in "$TALK" "$TWO" "$SHARED"; do admin conversation "$c" >/dev/null; done
   # The owner's grant makes a conversation public (SPEC §5 step 3). The
-  # private channel's conversation is granted too: the refusal there is the
+  # shared channel's conversation is granted too: the refusal there is the
   # channel's.
-  for c in "$TALK" "$TWO" "$PRIV"; do admin grant "$c" "$IDENTITY"; done
+  for c in "$TALK" "$TWO" "$SHARED"; do admin grant "$c" "$IDENTITY"; done
   # Made-up tokens: the fake Slack checks only their prefix.
   kubectl -n "$NS" create secret generic "$TOKENS" --from-literal=SLACK_BOT_TOKEN=xoxb-test --from-literal=SLACK_APP_TOKEN=xapp-test \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
@@ -265,13 +266,13 @@ step_chart() {
     --set statefs.username="$IDENTITY" \
     --set "links[0].conversation=$TALK" --set "links[0].channel=$CH_TALK" \
     --set "links[1].conversation=$TWO" --set "links[1].channel=$CH_TWO" \
-    --set "links[2].conversation=$PRIV" --set "links[2].channel=$CH_PRIV" \
+    --set "links[2].conversation=$SHARED" --set "links[2].channel=$CH_SHARED" \
     --set image.repository=statefs-slack --set image.tag="$(tag)" --set image.pullPolicy=Never \
     -f test/e2e/values-kind.yaml
   kubectl -n "$NS" delete secret "$ENROLL_SECRET" --ignore-not-found >/dev/null
   kubectl -n "$NS" rollout status "deployment/$RELEASE" --timeout=120s >/dev/null
   wait_until 60 "two links running" links_are 2
-  echo "bridge ready: 2 links run (the private channel's is refused)"
+  echo "bridge ready: 2 links run (the shared channel's is refused)"
 }
 
 # ---- out ----------------------------------------------------------------------------------------
@@ -387,21 +388,21 @@ step_echo() {
   echo "PASS echo: $slack_bot bot messages for $out_rows member posts; $in_rows Slack-born rows for $((human_msgs + 1)) human messages; no event id twice"
 }
 
-# ---- private -------------------------------------------------------------------------------------------
-step_private() {
+# ---- shared -------------------------------------------------------------------------------------------
+step_shared() {
   guard
   ensure_fake
-  say "private: the link to the private channel is refused"
+  say "shared: the link to the shared channel is refused"
   local m
   m=$(metrics)
   grep -q '^statefs_slack_links_running 2$' <<<"$m" || fail "links running: $(grep links_running <<<"$m")"
-  grep -q '^statefs_slack_links_refused_total{reason="private"} ' <<<"$m" || fail "no refusal counted for the private channel"
-  post_row "$PRIV" "$(eid 5)" post.report "must not appear in the secret channel"
-  post_row "$TALK" "$(eid 6)" post.comment "marker after the private post"
-  has_marker() { slack_ok /control/posted '[.messages[] | select(.blocks[1].text == "marker after the private post")] | length == 1'; }
+  grep -q '^statefs_slack_links_refused_total{reason="shared"} ' <<<"$m" || fail "no refusal counted for the shared channel"
+  post_row "$SHARED" "$(eid 5)" post.report "must not appear in the shared channel"
+  post_row "$TALK" "$(eid 6)" post.comment "marker after the shared post"
+  has_marker() { slack_ok /control/posted '[.messages[] | select(.blocks[1].text == "marker after the shared post")] | length == 1'; }
   wait_until 60 "the marker" has_marker
-  [ "$(slack_get "/control/messages?channel=$CH_PRIV" | jq '.messages | length')" = 0 ] || fail "something is in the private channel"
-  echo "PASS private: refused (reason private), the other 2 links run, nothing in $CH_PRIV"
+  [ "$(slack_get "/control/messages?channel=$CH_SHARED" | jq '.messages | length')" = 0 ] || fail "something is in the shared channel"
+  echo "PASS shared: refused (reason shared), the other 2 links run, nothing in $CH_SHARED"
 }
 
 # ---- restart ----------------------------------------------------------------------------------------------
@@ -518,10 +519,10 @@ step_down() {
   make -C "$STATEFS_DIR" down NAME="$NAME"
 }
 
-STEPS="${*:-up dns image fake identity chart out in thread delete kinds echo private restart busy revoke}"
+STEPS="${*:-up dns image fake identity chart out in thread delete kinds echo shared restart busy revoke}"
 for step in $STEPS; do
   case "$step" in
-    up|dns|image|fake|identity|chart|out|in|thread|delete|kinds|echo|private|restart|busy|revoke|logs|down) "step_$step" ;;
+    up|dns|image|fake|identity|chart|out|in|thread|delete|kinds|echo|shared|restart|busy|revoke|logs|down) "step_$step" ;;
     *) fail "unknown step $step" ;;
   esac
 done

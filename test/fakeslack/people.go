@@ -6,14 +6,13 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
 )
 
 // This file is the part of the fake Slack that "talk to agents" needs
-// (docs/SPEC-0005-agents-in-slack.md): users.list, chat.postEphemeral, the
+// (docs/SPEC-0005-agents-in-slack.md): chat.postEphemeral, the
 // slash command, and the response address of a command. forms.go has the
 // forms.
 
@@ -28,7 +27,6 @@ type Whisper struct {
 }
 
 func (s *Server) peopleRoutes(mux *http.ServeMux) {
-	mux.HandleFunc("/api/users.list", s.web(s.usersList))
 	mux.HandleFunc("/api/chat.postEphemeral", s.web(s.postEphemeral))
 	mux.HandleFunc("/commands/{user}", s.commandReply)
 	mux.HandleFunc("/control/command", s.controlCommand)
@@ -48,39 +46,12 @@ func (s *Server) Whispers() []Whisper {
 	return slices.Clone(s.whispers)
 }
 
-// userJSON is a user as users.info and users.list answer it; s.mu is held.
+// userJSON is a user as users.info answers it; s.mu is held.
 func (s *Server) userJSON(u User) map[string]any {
 	return map[string]any{
 		"id": u.ID, "team_id": s.team, "name": u.Name, "real_name": u.RealName, "is_bot": u.Bot, "deleted": u.Deleted,
 		"profile": map[string]any{"display_name": u.DisplayName, "real_name": u.RealName, "image_48": u.Image},
 	}
-}
-
-// usersList is users.list, with cursor paging of limit users.
-func (s *Server) usersList(w http.ResponseWriter, p map[string]string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	ids := make([]string, 0, len(s.users))
-	for id := range s.users {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	start, _ := strconv.Atoi(p["cursor"])
-	limit, _ := strconv.Atoi(p["limit"])
-	if limit <= 0 {
-		limit = 200
-	}
-	start = min(start, len(ids))
-	end := min(start+limit, len(ids))
-	members := []map[string]any{}
-	for _, id := range ids[start:end] {
-		members = append(members, s.userJSON(s.users[id]))
-	}
-	next := ""
-	if end < len(ids) {
-		next = strconv.Itoa(end)
-	}
-	reply(w, map[string]any{"ok": true, "members": members, "response_metadata": map[string]any{"next_cursor": next}})
 }
 
 // postEphemeral is chat.postEphemeral.

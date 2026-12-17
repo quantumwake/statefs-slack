@@ -25,9 +25,10 @@ const (
 	envPublicURL         = "STATEFS_SLACK_PUBLIC_URL"
 )
 
-// appScopes are the bot scopes of the statefs Slack app (SPEC-0003 §5). No
-// groups:*, im:* or mpim:*.
-var appScopes = []string{"channels:read", "channels:history", "channels:join", "chat:write", "chat:write.customize", "users:read", "commands"}
+// appScopes are the bot scopes of the statefs Slack app (SPEC-0003 §5). The
+// groups scopes are for private channels that the bot was invited to. No im:*
+// or mpim:*.
+var appScopes = []string{"channels:read", "channels:history", "channels:join", "groups:read", "groups:history", "chat:write", "chat:write.customize", "users:read", "commands"}
 
 // slackAppFlags is the configuration of the statefs Slack app. The API
 // serves the install route and Slack's routes only when ClientID is set.

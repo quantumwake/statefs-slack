@@ -15,7 +15,7 @@ import (
 	"github.com/quantumwake/statefs-slack/internal/core"
 )
 
-// slackUser is a user in an answer of users.info and users.list. The
+// slackUser is a user in an answer of users.info. The
 // adapter decodes no email address: it does not have the scope to see one.
 type slackUser struct {
 	ID       string `json:"id"`
@@ -52,31 +52,27 @@ func firstOf(names ...string) string {
 	return ""
 }
 
-// userPages bounds users.list: 100 pages of 200 users. A larger workspace
-// is read in part; its other people are still found by their id.
-const userPages = 100
-
-// Users implements core.SlackPeople: users.list, page by page. A 429 is
-// answered at once, as it is: an admin's page waits for this call.
-func (k *Checker) Users(ctx context.Context, botToken, team string) ([]core.SlackUser, error) {
+// Members implements core.SlackPeople: conversations.members, page by page.
+// A 429 is answered at once, as it is: an admin's page waits for this call.
+func (k *Checker) Members(ctx context.Context, botToken, channel string) ([]string, error) {
 	c := k.client(botToken)
-	form := url.Values{"limit": {"200"}}
-	var out []core.SlackUser
-	for range userPages {
+	form := url.Values{"channel": {channel}, "limit": {"1000"}}
+	var out []string
+	for range 50 { // 50 pages of 1000 people
 		var page struct {
-			Members []slackUser `json:"members"`
+			Members []string `json:"members"`
 			Meta    struct {
 				Next string `json:"next_cursor"`
 			} `json:"response_metadata"`
 		}
-		if err := c.call(ctx, "users.list", form, nil, &page); err != nil {
+		err := c.call(ctx, "conversations.members", form, nil, &page)
+		if isCode(err, missingScope) {
+			return nil, fmt.Errorf("slack conversations.members: %w", core.ErrPrivateChannel)
+		}
+		if err != nil {
 			return nil, refused(err)
 		}
-		for _, u := range page.Members {
-			if p := u.person(team); !p.Outside {
-				out = append(out, p)
-			}
-		}
+		out = append(out, page.Members...)
 		if page.Meta.Next == "" {
 			break
 		}

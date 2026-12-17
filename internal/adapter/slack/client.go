@@ -188,6 +188,16 @@ type codeErr struct{ method, code string }
 
 func (e *codeErr) Error() string { return "slack " + e.method + ": " + e.code }
 
+// missingScope is Slack's code for a call that needs a scope which the
+// workspace has not approved.
+const missingScope = "missing_scope"
+
+// isCode tells if err is Slack's error code.
+func isCode(err error, code string) bool {
+	var e *codeErr
+	return errors.As(err, &e) && e.code == code
+}
+
 // scrub removes the token from an error text, in case a transport
 // error quotes the request.
 func scrub(err error, token string) error {
@@ -254,29 +264,59 @@ func (c *Client) BotUser(ctx context.Context) (string, error) {
 	return c.bot, nil
 }
 
-// Channel implements core.Slack.
-func (c *Client) Channel(ctx context.Context, id string) (core.Channel, error) {
-	var out struct {
-		Channel struct {
-			ID        string `json:"id"`
-			Name      string `json:"name"`
-			Private   bool   `json:"is_private"`
-			Archived  bool   `json:"is_archived"`
-			IM        bool   `json:"is_im"`
-			MPIM      bool   `json:"is_mpim"`
-			ExtShared bool   `json:"is_ext_shared"`
-			Pending   bool   `json:"is_pending_ext_shared"`
-			Member    bool   `json:"is_member"`
-		} `json:"channel"`
-	}
-	if err := c.call(ctx, "conversations.info", url.Values{"channel": {id}}, nil, &out); err != nil {
-		return core.Channel{}, err
-	}
-	ch := out.Channel
+// slackChannel is a channel in an answer.
+type slackChannel struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	Private   bool   `json:"is_private"`
+	Archived  bool   `json:"is_archived"`
+	IM        bool   `json:"is_im"`
+	MPIM      bool   `json:"is_mpim"`
+	ExtShared bool   `json:"is_ext_shared"`
+	Pending   bool   `json:"is_pending_ext_shared"`
+	Member    bool   `json:"is_member"`
+}
+
+func (ch slackChannel) channel() core.Channel {
 	return core.Channel{
 		ID: ch.ID, Name: ch.Name, Private: ch.Private, Archived: ch.Archived,
 		IM: ch.IM, MPIM: ch.MPIM, ExtShared: ch.ExtShared, PendingExtShared: ch.Pending, Member: ch.Member,
-	}, nil
+	}
+}
+
+// Channel implements core.Slack. A private channel needs the scopes
+// groups:read and groups:history. A workspace that approved the app before
+// it asked for them gets core.ErrPrivateChannel, so the admin is told to
+// approve again: without them the bridge would post there and hear nothing.
+func (c *Client) Channel(ctx context.Context, id string) (core.Channel, error) {
+	var out struct {
+		Channel slackChannel `json:"channel"`
+	}
+	err := c.call(ctx, "conversations.info", url.Values{"channel": {id}}, nil, &out)
+	if isCode(err, missingScope) {
+		return core.Channel{}, fmt.Errorf("slack conversations.info: %w", core.ErrPrivateChannel)
+	}
+	if err != nil {
+		return core.Channel{}, err
+	}
+	ch := out.Channel.channel()
+	if ch.Private && !ch.IM && !ch.MPIM && c.lacks("groups:read", "groups:history") {
+		return core.Channel{}, fmt.Errorf("slack conversations.info: %w", core.ErrPrivateChannel)
+	}
+	return ch, nil
+}
+
+// lacks tells if Slack said what the bot token may do, and one of scopes is
+// not in it.
+func (c *Client) lacks(scopes ...string) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, s := range scopes {
+		if c.scopes != nil && !c.scopes[s] {
+			return true
+		}
+	}
+	return false
 }
 
 // UserHandle implements core.Slack: the display name, else the real

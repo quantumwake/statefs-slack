@@ -107,7 +107,7 @@ func (s *Server) oauthAccess(w http.ResponseWriter, r *http.Request) {
 	default:
 		reply(w, map[string]any{
 			"ok": true, "access_token": "xoxb-" + slug + "-oauth", "token_type": "bot",
-			"scope":       "channels:read,channels:history,channels:join,chat:write,chat:write.customize,users:read,commands",
+			"scope":       "channels:read,channels:history,channels:join,groups:read,groups:history,chat:write,chat:write.customize,users:read,commands",
 			"bot_user_id": botUser, "app_id": "A0FAKE",
 			"team":        map[string]any{"id": team, "name": name},
 			"authed_user": map[string]any{"id": "U0ADMIN"},

@@ -126,46 +126,53 @@ func sameApp(ctx context.Context, c *Client, botID, appToken string) error {
 	return nil
 }
 
-// PublicChannels implements core.SlackCheck: conversations.list for
-// public channels, archived ones left out, with a page limit so that a
-// workspace of any size is read in full.
-func (k *Checker) PublicChannels(ctx context.Context, botToken string) ([]core.Channel, error) {
+// channelTypes are the channels that the bridge can link.
+const channelTypes = "public_channel,private_channel"
+
+// BotChannels implements core.SlackCheck: users.conversations, which lists
+// only the channels that the bot is in. The number of calls goes with those,
+// not with the size of the workspace. A workspace that approved the app
+// before it could read private channels refuses that type; its public
+// channels are still listed.
+func (k *Checker) BotChannels(ctx context.Context, botToken string) ([]core.Channel, error) {
 	c := k.client(botToken)
+	out, err := botChannels(ctx, c, channelTypes)
+	if isCode(err, missingScope) {
+		out, err = botChannels(ctx, c, "public_channel")
+	}
+	return out, refused(err)
+}
+
+func botChannels(ctx context.Context, c *Client, types string) ([]core.Channel, error) {
+	form := url.Values{"types": {types}, "exclude_archived": {"true"}, "limit": {"200"}}
 	var out []core.Channel
-	cursor := ""
-	for range 200 { // 200 pages of 200 channels: more than any workspace needs
-		form := url.Values{"types": {"public_channel"}, "exclude_archived": {"true"}, "limit": {"200"}}
-		if cursor != "" {
-			form.Set("cursor", cursor)
-		}
+	for range 50 { // 50 pages of 200 channels: more than anyone links
 		var page struct {
-			Channels []struct {
-				ID       string `json:"id"`
-				Name     string `json:"name"`
-				Private  bool   `json:"is_private"`
-				Archived bool   `json:"is_archived"`
-				Member   bool   `json:"is_member"`
-			} `json:"channels"`
-			Meta struct {
+			Channels []slackChannel `json:"channels"`
+			Meta     struct {
 				Next string `json:"next_cursor"`
 			} `json:"response_metadata"`
 		}
-		if err := c.call(ctx, "conversations.list", form, nil, &page); err != nil {
-			if errors.Is(err, core.ErrAuthRevoked) {
-				return nil, fmt.Errorf("%w: Slack did not accept the bot token", core.ErrTokenInvalid)
-			}
+		if err := c.call(ctx, "users.conversations", form, nil, &page); err != nil {
 			return nil, err
 		}
 		for _, ch := range page.Channels {
-			if ch.Private || ch.Archived {
+			if ch.Archived {
 				continue
 			}
-			out = append(out, core.Channel{ID: ch.ID, Name: ch.Name, Member: ch.Member})
+			ch.Member = true // Slack lists the bot's own channels, and does not say so on each
+			out = append(out, ch.channel())
 		}
 		if page.Meta.Next == "" {
-			return out, nil
+			break
 		}
-		cursor = page.Meta.Next
+		form.Set("cursor", page.Meta.Next)
 	}
 	return out, nil
+}
+
+// Channel implements core.SlackCheck: conversations.info.
+func (k *Checker) Channel(ctx context.Context, botToken, id string) (core.Channel, error) {
+	ch, err := k.client(botToken).Channel(ctx, id)
+	return ch, refused(err)
 }

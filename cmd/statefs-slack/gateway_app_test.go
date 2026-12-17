@@ -79,7 +79,7 @@ func TestSlackAppFlagsBuildTheAdapter(t *testing.T) {
 		t.Fatalf("authorize: %s", u)
 	}
 	scopes := strings.Split(u.Query().Get("scope"), ",")
-	for _, want := range []string{"channels:read", "channels:history", "channels:join", "chat:write", "chat:write.customize", "users:read", "commands"} {
+	for _, want := range []string{"channels:read", "channels:history", "channels:join", "groups:read", "groups:history", "chat:write", "chat:write.customize", "users:read", "commands"} {
 		found := false
 		for _, s := range scopes {
 			found = found || s == want
@@ -88,8 +88,8 @@ func TestSlackAppFlagsBuildTheAdapter(t *testing.T) {
 			t.Errorf("the scopes %v lack %s", scopes, want)
 		}
 	}
-	if len(scopes) != 7 {
-		t.Errorf("the scopes are %v: exactly the six of SPEC-0003 §5 and commands of SPEC-0005 (no groups, im or mpim)", scopes)
+	if len(scopes) != 9 {
+		t.Errorf("the scopes are %v: exactly the nine of SPEC-0003 §5 (no im or mpim)", scopes)
 	}
 	f.PublicURL = "https://slack-gw.statefs.io/"
 	if got := f.callbackURL(); got != "https://slack-gw.statefs.io/slack/oauth/callback" {

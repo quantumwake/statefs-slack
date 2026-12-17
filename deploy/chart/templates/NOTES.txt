@@ -8,7 +8,7 @@ Before the bridge can run, three things are done by people, in this order
 (docs/install.md has the commands):
 
 1. The Slack app. Create it in the workspace from deploy/slack-app-manifest.yaml,
-   then turn on Socket Mode and the message.channels event (docs/install.md §1),
+   then turn on Socket Mode (docs/install.md §1),
    install it, and put the bot token (xoxb-) and the app-level token with
    connections:write (xapp-) in the Secret "{{ .Values.slack.existingSecret }}", under the keys
    {{ .Values.slack.botTokenKey }} and {{ .Values.slack.appTokenKey }}. Then invite the bot to each linked channel
