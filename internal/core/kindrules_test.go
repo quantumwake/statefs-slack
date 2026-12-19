@@ -88,7 +88,10 @@ func TestCheckBridgePostQuestionKind(t *testing.T) {
 		"an old answer":        {"post.answer", nil, true},
 		"an old answer, named": {"post.answer", "post.ask_merge", false},
 	} {
-		info := map[string]any{"member": "dana", "decision": "approved", "question": question1, "position": int64(3)}
+		info := map[string]any{"member": "dana", "decision": "approved", "decided_at": epoch, "question": question1, "position": int64(3)}
+		if c.asked == "post.ask_merge" {
+			info["action"] = actionOf("merge")
+		}
 		if c.asked != nil {
 			info["question_kind"] = c.asked
 		}

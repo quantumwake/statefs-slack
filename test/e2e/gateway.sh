@@ -104,6 +104,8 @@
 #               agent with the gateway's writer stamp. The worker reads the
 #               members with the gateway's own seat. A post.ask_merge
 #               (SPEC-0008) needs Merge, and an unknown ask has no buttons.
+#               It names its action (SPEC-0010): an approval can be revoked,
+#               and with no action there is only Refuse, with a reason.
 #               With PARLEY_BIN set, the true parley asks, and its `approve
 #               check` judges the click: yes, no, and no proof. Then the
 #               channel gets kind rules (statefs RFC-0035): without the kinds
@@ -133,7 +135,7 @@
 # uses only the fake Slack and made-up tokens, and calls no real service.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-unset KUBECONFIG
+. test/e2e/home.sh
 
 : "${STATEFS_DIR:?set STATEFS_DIR to a statefs checkout (it brings statefs up on kind)}"
 STATEFS_DIR=$(cd "$STATEFS_DIR" && pwd)
@@ -152,7 +154,7 @@ SEALING=statefs-slack-sealing
 TAGFILE="$STATE/gw-image-tag"
 RUNFILE="$STATE/gw-run"
 GW_HOST=slack-gw.statefs.localhost
-HOME_ORIGIN="http://home.statefs.localhost:8503"
+HOME_ORIGIN="http://home.statefs.localhost:$PORT"
 # The conversations of one run carry its id, so a second run on the same
 # cluster starts from empty conversations (the image step makes the id).
 names() {
@@ -238,8 +240,18 @@ parley_check() {
   local want=$1 words=$2 what=$3 line code=0; shift 3
   line=$(parley approve check "$@" --channel "$PARLEY_CHANNEL") || code=$?
   [ "$code" = "$want" ] || fail "$what: parley approve check ended with $code, want $want: $line"
-  case "$want,$line" in 0,"approved: "*|1,"refused: "*|2,"no proof, do not act: "*) ;; *) fail "$what: exit $code with the line: $line" ;; esac
+  case "$want,$line" in 0,"approved: "*|1,"refused: "*|1,"revoked: "*|2,"no proof, do not act: "*) ;; *) fail "$what: exit $code with the line: $line" ;; esac
   case "$line" in *"$words"*) ;; *) fail "$what: the line does not say '$words': $line" ;; esac
+}
+# gate_check <exit> <words> <what> <question> <command>: `parley gate check`, which
+# an agent's hook runs before each command, ends with that code for this command
+# with this approval, and its reason has these words. The command never runs.
+gate_check() {
+  local want=$1 words=$2 what=$3 line code=0
+  line=$(parley gate check -- "PARLEY_APPROVAL=$4 PARLEY_CHANNEL=$PARLEY_CHANNEL $5") || code=$?
+  [ "$code" = "$want" ] || fail "$what: parley gate check ended with $code, want $want: $line"
+  [ "$(jq -r .allow <<<"$line")" = "$([ "$want" = 0 ] && echo true || echo false)" ] || fail "$what: exit $code with $line"
+  case "$(jq -r .reason <<<"$line")" in *"$words"*) ;; *) fail "$what: the reason does not say '$words': $line" ;; esac
 }
 
 # ---- the fake Slack: a port-forward and its control API ---------------------------
@@ -252,7 +264,7 @@ ensure_fake() {
   PF_PIDS+=($!)
   wait_until 30 "the fake Slack's port-forward" fake_up
 }
-cleanup() { local p; for p in "${PF_PIDS[@]:-}"; do [ -z "$p" ] || { kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true; }; done; }
+cleanup() { local p; for p in "${PF_PIDS[@]:-}"; do [ -z "$p" ] || { kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true; }; done; home_down; }
 trap cleanup EXIT
 # slack_get <team> <path>, slack_post <team> <path> [body]: the control API of one workspace.
 slack_get() { curl -fsS "localhost:$FAKE_PORT/t/$1$2"; }
@@ -378,7 +390,7 @@ step_fake() {
   kubectl create namespace "$FAKE_NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   kubectl -n "$FAKE_NS" create secret generic fakeslack-app --from-file=client-secret="$STATE/gw/slack-client-secret" --from-file=signing-secret="$STATE/gw/slack-signing-secret" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-  sed -e "s#__IMAGE__#fakeslack:$(tag)#" -e "s#__RUN__#$RUN#" test/e2e/fakeslack-hub.yaml | kubectl apply -f - >/dev/null
+  sed -e "s#__IMAGE__#fakeslack:$(tag)#" -e "s#__RUN__#$RUN#" -e "s#:8503/#:$PORT/#" test/e2e/fakeslack-hub.yaml | kubectl apply -f - >/dev/null
   kubectl -n "$FAKE_NS" rollout status deployment/fakeslack --timeout=120s >/dev/null
   ensure_fake
   slack_post acme /control/channel "{\"id\":\"$A_CH_SUP\",\"name\":\"support\",\"is_member\":true}" >/dev/null
@@ -433,10 +445,11 @@ step_chart() {
   app_secrets
   kubectl -n "$NS" create secret generic statefs-slack-app --from-file=client-secret="$STATE/gw/slack-client-secret" --from-file=signing-secret="$STATE/gw/slack-signing-secret" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  sed "s#localhost:8503#localhost:$PORT#" test/e2e/values-gateway-kind.yaml > "$STATE/gw/values.yaml"
   helm upgrade --install "$RELEASE" deploy/gateway-chart -n "$NS" --wait --timeout 6m \
     --set statefs.directory="http://directory.statefs.localhost:$PORT" \
     --set image.repository=statefs-slack --set image.tag="$(tag)" --set image.pullPolicy=Never \
-    -f test/e2e/values-gateway-kind.yaml
+    -f "$STATE/gw/values.yaml"
   kubectl -n "$NS" rollout status "deployment/$RELEASE-api" --timeout=120s >/dev/null
   kubectl -n "$NS" rollout status "deployment/$RELEASE-worker" --timeout=120s >/dev/null
   [ "$(kubectl -n "$NS" get pods -l app.kubernetes.io/component=api --field-selector=status.phase=Running -o name | wc -l | tr -d ' ')" = 2 ] || fail "the API does not run in 2 replicas"
@@ -1086,10 +1099,10 @@ step_events() {
 }
 
 # ---- talk: talk to agents (SPEC-0005) ----------------------------------------------------------------------------
-# agent_row <tenant> <conversation> <event id> <handle> <session> <text> [kind] [tags as JSON]: what an agent posts with parley.
+# agent_row <tenant> <conversation> <event id> <handle> <session> <text> [kind] [tags as JSON] [action as JSON]: what an agent posts with parley.
 agent_row() {
-  gwadmin post "$1" "$2" "$(jq -nc --arg e "$3" --arg h "$4" --arg s "$5" --arg t "$6" --arg k "${7:-post.comment}" --argjson g "${8:-[]}" --argjson ms "$(ms)" \
-    '{event_id:$e,seq:1,ts_ms:$ms,source:"claude-code",kind:$k,tags:$g,role:"assistant",identity:"alice",participant:$h,session_id:$s,content:{text:$t}}')"
+  gwadmin post "$1" "$2" "$(jq -nc --arg e "$3" --arg h "$4" --arg s "$5" --arg t "$6" --arg k "${7:-post.comment}" --argjson g "${8:-[]}" --argjson a "${9:-null}" --argjson ms "$(ms)" \
+    '{event_id:$e,seq:1,ts_ms:$ms,source:"claude-code",kind:$k,tags:$g,role:"assistant",identity:"alice",participant:$h,session_id:$s,content:({text:$t} + (if $a then {action:$a} else {} end))}')"
 }
 # slack_says <user> <text> [thread ts]: a message in org E's channel, delivered as a signed event.
 slack_says() {
@@ -1214,13 +1227,19 @@ step_talk() {
     out=$(click "$E_USER" Approve "$mode")
     [ "$(jq -r .status <<<"$out")" = 401 ] || fail "a click with signature $mode was answered $(jq -c . <<<"$out")"
   done
+  # refuse <reason>: the click on Refuse opens the form, and the form is sent
+  refuse() {
+    out=$(click "$E_USER" Refuse); [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "a click was answered $(jq -c . <<<"$out")"
+    out=$(slack_post oauthco /control/form "$(jq -nc --arg u "$E_USER" --arg t "$1" '{user:$u,agent:"",text:$t}')")
+    [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "the form of Refuse was answered $(jq -c . <<<"$out")"
+  }
   told_no() { [ "$(whispers '[.[] | select(.user == "'"$1"'" and (.text | contains("'"$2"'")))] | length')" -ge 1 ]; }
   out=$(click "$E_USER" Approve); [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "a click was answered $(jq -c . <<<"$out")"
   wait_until 60 "the refusal for a person with Talk only" told_no "$E_USER" "cannot approve in this channel"
   gw "$te" PUT "$perms" "$(jq -nc --arg u "$E_USER" --arg m "$member" '{approve:{mode:"selected",users:[{slack_user:$u,member:$m}]}}')"
   expect 200 "give Approve"
   [ "$(jq -r '.talk.mode + "," + .approve.mode' <<<"$HTTP_BODY")" = "selected,selected" ] || fail "to set Approve changed Talk: $HTTP_BODY"
-  click "$other" Refuse >/dev/null
+  click "$other" Approve >/dev/null
   wait_until 60 "the refusal for a person who is not connected" told_no "$other" "click did not count"
   answers() { rows_q "$E" "$E_GEN" '[.[] | select((.reply_to // "") == "'"$(eid 53)"'")]'; }
   [ "$(answers | jq length)" = 0 ] || fail "a click that must not count answered the agent: $(answers)"
@@ -1234,12 +1253,14 @@ step_talk() {
   echo "PASS talk approve: the question has two buttons; a forged, stale or unsigned click is 401; a person with Talk only and a person who is not connected are refused; the click of a person with Approve is one answer to agent one, with the gateway's own stamp"
 
   # the new form (SPEC-0008): the kind of the question says that it needs Merge, with no tag and no needs
-  agent_row "$E" "$E_GEN" "$(eid 54)" "one-$RUN" "$s1" "merge the new form $RUN" post.ask_merge
+  # (SPEC-0010), and its action says what is merged
+  local merge_it='{"kind":"merge","repo":"acme/app","pr":42,"head":"543b7a1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f50"}'
+  agent_row "$E" "$E_GEN" "$(eid 54)" "one-$RUN" "$s1" "merge the new form $RUN" post.ask_merge '[]' "$merge_it"
   ask_of() { slack_get oauthco "/control/messages?channel=$E_CH_GEN" | jq -r '[.messages[] | select((.text // "") | contains("merge the new form '"$RUN"'"))][0].ts // ""'; }
   has_ask() { [ -n "$(ask_of)" ]; }
   wait_until 60 "the post.ask_merge in Slack" has_ask
   q_ts=$(ask_of) # click uses it
-  [ "$(posted_q oauthco '[.[] | select(.ts == "'"$q_ts"'")][0].blocks | tostring | contains("Needs: Merge") and contains("\"actions\"")')" = true ] || fail "the post.ask_merge does not say what it needs, or has no buttons"
+  [ "$(posted_q oauthco '[.[] | select(.ts == "'"$q_ts"'")][0].blocks | tostring | contains("Needs: Merge") and contains("https://github.com/acme/app/pull/42") and contains("543b7a1c0d") and contains("\"actions\"")')" = true ] || fail "the post.ask_merge does not say what it needs or what it merges, or has no buttons"
   out=$(click "$E_USER" Approve); [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "a click was answered $(jq -c . <<<"$out")"
   wait_until 60 "the refusal for a person with Approve and no Merge" told_no "$E_USER" "needs Merge"
   ask_answers() { rows_q "$E" "$E_GEN" '[.[] | select((.reply_to // "") == "'"$(eid 54)"'")]'; }
@@ -1250,13 +1271,37 @@ step_talk() {
   ask_answered() { [ "$(ask_answers | jq length)" = 1 ]; }
   wait_until 60 "the answer to the post.ask_merge" ask_answered
   [ "$(rows_q "$E" "$E_GEN" '[.[] | select((.reply_to // "") == "'"$(eid 54)"'")][0] | [.kind, .to, ._by, (c|.slack.decision), (c|.slack.question_kind), (c|.slack.needs // "no needs")] | join(",")')" = "post.decision,$s1,$(bridge "$E"),approved,post.ask_merge,no needs" ] || fail "the answer to the post.ask_merge is wrong: $(ask_answers)"
+  # the decision names its time and the action of the question
+  [ "$(rows_q "$E" "$E_GEN" '[.[] | select((.reply_to // "") == "'"$(eid 54)"'")][0] | (c|.slack) as $s | ($s.action | if type == "string" then fromjson else . end) == ('"$merge_it"') and ($s.decided_at | test("^20[0-9-]+T[0-9:]+[.][0-9]{3}Z$"))')" = true ] || fail "the decision does not name its action or its time: $(ask_answers)"
+  # the same person takes it back: a second decision, and the message says so
+  has_revoke() { [ "$(posted_q oauthco '[.[] | select(.ts == "'"$q_ts"'")][0].blocks | tostring | contains("\"revoke\"") and (contains("\"approve\"") | not)')" = true ]; }
+  wait_until 60 "the button Revoke" has_revoke
+  out=$(click "$E_USER" Revoke); [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "a click was answered $(jq -c . <<<"$out")"
+  revoked() { [ "$(ask_answers | jq length)" = 2 ]; }
+  wait_until 60 "the revocation" revoked
+  [ "$(rows_q "$E" "$E_GEN" '[.[] | select((.reply_to // "") == "'"$(eid 54)"'")][1] | [.kind, .to, ._by, (c|.slack.decision), (c|.slack.question)] | join(",")')" = "post.decision,$s1,$(bridge "$E"),revoked,$(eid 54)" ] || fail "the revocation is wrong: $(ask_answers)"
+  shows_revoked() { [ "$(posted_q oauthco '[.[] | select(.ts == "'"$q_ts"'")][0].blocks | tostring | contains("Revoked by") and (contains("\"actions\"") | not)')" = true ]; }
+  wait_until 60 "the revocation in Slack" shows_revoked
+
+  # a post.ask_merge that names no action cannot be approved, and is refused with a reason
+  agent_row "$E" "$E_GEN" "$(eid 59)" "one-$RUN" "$s1" "merge something $RUN" post.ask_merge
+  vague_of() { slack_get oauthco "/control/messages?channel=$E_CH_GEN" | jq -r '[.messages[] | select((.text // "") | contains("merge something '"$RUN"'"))][0].ts // ""'; }
+  has_vague() { [ -n "$(vague_of)" ]; }
+  wait_until 60 "the question with no action in Slack" has_vague
+  q_ts=$(vague_of)
+  [ "$(posted_q oauthco '[.[] | select(.ts == "'"$q_ts"'")][0].blocks | tostring | contains("No action named") and contains("\"refuse\"") and (contains("\"approve\"") | not)')" = true ] || fail "a question with no action can be approved"
+  refuse "not without a number $RUN"
+  vague_answers() { rows_q "$E" "$E_GEN" '[.[] | select((.reply_to // "") == "'"$(eid 59)"'") | [(c|.slack.decision), (c|.slack.reason)] | join(",")] | join(";")'; }
+  has_reason() { [ "$(vague_answers)" = "refused,not without a number $RUN" ]; }
+  wait_until 60 "the refusal with its reason" has_reason
   # an ask that the gateway does not know is shown, and nobody can answer it
   agent_row "$E" "$E_GEN" "$(eid 55)" "one-$RUN" "$s1" "deploy it $RUN" post.ask_deploy
   no_buttons() { [ "$(posted_q oauthco '[.[] | select((.text // "") | contains("deploy it '"$RUN"'"))][0].blocks | tostring | contains("No buttons") and (contains("\"actions\"") | not)')" = true ]; }
   wait_until 60 "the unknown ask with no buttons" no_buttons
   echo "PASS talk ask kinds: a post.ask_merge shows that it needs Merge; a person with Approve only is refused; a person with Instruct and Merge answers it with a post.decision that names post.ask_merge; an unknown ask has no buttons"
+  echo "PASS talk action: the question shows the pull request and its commit, and the decision names them and its time; Revoke adds a second decision and ends the buttons; with no action there is no Approve, and Refuse stores the reason"
 
-  [ -z "${PARLEY_BIN:-}" ] || talk_parley
+  if [ -n "${PARLEY_BIN:-}" ]; then talk_parley; else echo "SKIP talk parley, talk gate: PARLEY_BIN is not set"; fi
   talk_kinds
 
   # the admin ends it
@@ -1283,11 +1328,11 @@ talk_parley() {
   parley join "$PARLEY_CHANNEL" --as "asker-$RUN" >/dev/null || fail "parley join failed"
   parley gateway | grep -qF "$(bridge "$E")" || fail "parley join did not pin $(bridge "$E"): $(parley gateway)"
 
-  # parley_asks <kind> <text>: post the question; sets ASKED (its event id) and q_ts (its message in Slack)
+  # parley_asks <kind> <text> [action]: post the question; sets ASKED (its event id) and q_ts (its message in Slack)
   asked_ts() { slack_get oauthco "/control/messages?channel=$E_CH_GEN" | jq -r --arg t "$1" '[.messages[] | select((.text // "") | contains($t))][0].ts // ""'; }
   has_asked() { [ -n "$(asked_ts "$1")" ]; }
   parley_asks() {
-    out=$(parley post "$PARLEY_CHANNEL" --kind "$1" --text "$2") || fail "parley post --kind $1 failed: $out"
+    out=$(parley post "$PARLEY_CHANNEL" --kind "$1" --text "$2" ${3:+--action "$3"}) || fail "parley post --kind $1 failed: $out"
     ASKED=$(sed -n 's/.*(event \([0-9A-Z]*\)).*/\1/p' <<<"$out" | head -n 1)
     [ "${#ASKED}" = 26 ] || fail "no event id in: $out"
     wait_until 60 "the question of parley in Slack" has_asked "$2"
@@ -1296,21 +1341,53 @@ talk_parley() {
   answers_to() { rows_q "$E" "$E_GEN" '[.[] | select((.reply_to // "") == "'"$1"'")] | length'; }
   has_answer() { [ "$(answers_to "$1")" -ge 1 ]; }
 
-  parley_asks ask_merge "parley asks to merge $RUN"; yes=$ASKED
+  local head=543b7a1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f50 wrong=0000000000000000000000000000000000000001
+  local merge="gh pr merge 44 -R acme/app --squash --match-head-commit $head"
+  parley_asks ask_merge "parley asks to merge $RUN" "repo=acme/app,pr=44,head=$head"; yes=$ASKED
   parley_check 2 "no answer with the gateway's stamp (0 without" "before the click" "$yes" --needs merge
+  gate_check 1 "not approved: no proof" "the merge before the click" "$yes" "$merge"
   out=$(click "$E_USER" Approve); [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "a click was answered $(jq -c . <<<"$out")"
   wait_until 60 "the answer to the question of parley" has_answer "$yes"
   parley_check 0 "(needs merge)" "after Approve" "$yes" --needs merge
   parley_check 2 "use --needs merge" "a yes for a merge, with no --needs" "$yes"
   parley_check 2 "needs merge, not release" "a yes for a merge, for a release" "$yes" --needs release
+  gate_check 1 "the approval is for PR 44, not PR 46" "another pull request" "$yes" "${merge/44/46}"
+  gate_check 1 "the approval is for repo acme/app" "another repository" "$yes" "${merge/acme\/app/acme/web}"
+  gate_check 1 "the head commit is not the approved head" "another commit" "$yes" "${merge/$head/$wrong}"
+  gate_check 1 "not approved: no proof" "a release with the approval of a merge" "$yes" "gh release create v1.2.3 -R acme/app --target $head"
+  PARLEY_SESSION=44444444-dddd-4ddd-8ddd-000000000005 gate_check 1 "posted by another session" "the merge in another session" "$yes" "$merge"
+  gate_check 0 "approved merge" "the merge that the person approved" "$yes" "$merge"
+  gate_check 1 "used before" "the same merge a second time" "$yes" "$merge"
+  out=$(click "$E_USER" Revoke); [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "a click was answered $(jq -c . <<<"$out")"
+  two_answers() { [ "$(answers_to "$yes")" = 2 ]; }
+  wait_until 60 "the revocation of the approval of parley" two_answers
+  parley_check 1 "revoked: " "after Revoke" "$yes" --needs merge
+  gate_check 1 "not approved: revoked" "the merge after Revoke" "$yes" "$merge"
 
-  parley_asks ask_merge "parley asks to merge again $RUN"; no=$ASKED
-  out=$(click "$E_USER" Refuse); [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "a click was answered $(jq -c . <<<"$out")"
+  parley_asks ask_merge "parley asks to merge again $RUN" "repo=acme/app,pr=45,head=$head"; no=$ASKED
+  refuse ""
   wait_until 60 "the refusal to the question of parley" has_answer "$no"
-  parley_check 1 "(needs merge)" "after Refuse" "$no" --needs merge
+  parley_check 1 "refused: " "after Refuse" "$no" --needs merge
+  gate_check 1 "not approved: refused" "the merge after Refuse" "$no" "${merge/44/45}"
+
+  # A release and a delete: the same way, each with its own permission.
+  gw "$te" PUT "$perms" "$(jq -nc --arg u "$E_USER" --arg m "$member" '{release:{mode:"selected",users:[{slack_user:$u,member:$m}]},delete:{mode:"selected",users:[{slack_user:$u,member:$m}]}}')"
+  expect 200 "give Release and Delete"
+  approves() {
+    out=$(click "$E_USER" Approve); [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "a click was answered $(jq -c . <<<"$out")"
+    wait_until 60 "the answer to the question of parley" has_answer "$ASKED"
+  }
+  parley_asks ask_release "parley asks to release v1.2.4 $RUN" "repo=acme/app,tag=v1.2.4,head=$head"
+  approves
+  gate_check 1 "the approval is for tag v1.2.4, not v1.2.5" "another tag" "$ASKED" "gh release create v1.2.5 -R acme/app --target $head"
+  gate_check 0 "approved release" "the release that the person approved" "$ASKED" "gh release create v1.2.4 -R acme/app --target $head"
+  parley_asks ask_delete "parley asks to delete $RUN" "target=feat/old,repo=acme/app"
+  approves
+  gate_check 1 "the approval is for feat/old, not feat/new" "another branch" "$ASKED" "git push https://github.com/acme/app.git --delete feat/new"
+  gate_check 0 "approved delete" "the delete that the person approved" "$ASKED" "git push https://github.com/acme/app.git --delete feat/old"
 
   # An administrator writes the words of the gateway, in both forms: the member stamps the true writer, so it is no proof.
-  parley_asks ask_release "parley asks to release $RUN"; forged=$ASKED
+  parley_asks ask_release "parley asks to release $RUN" "repo=acme/app,tag=v1.2.3,head=$head"; forged=$ASKED
   local n=56 kind at
   at=$(rows "$E" "$E_GEN" | jq --arg e "$forged" 'map(.event_id) | index($e)')
   for kind in post.answer post.decision; do
@@ -1321,7 +1398,8 @@ talk_parley() {
   done
   [ "$(answers_to "$forged")" = 2 ] || fail "the false answers are not in the conversation"
   parley_check 2 "no answer with the gateway's stamp (2 without" "a false answer of an administrator" "$forged" --needs release
-  echo "PASS talk parley: the true parley asks with post.ask_merge; its check says yes after Approve and no after Refuse; it finds no proof before the click, with no --needs, with another --needs, and for a false answer in the old and the new form"
+  echo "PASS talk parley: the true parley asks, and its check says yes after Approve, and no after Revoke and after Refuse; it finds no proof before the click, with no --needs, with another --needs, and for a false answer in the old and the new form"
+  echo "PASS talk gate: parley gate check lets the approved merge, release and delete pass, the merge one time only; it stops the merge before the click, after Revoke and after Refuse, for another pull request, repository, commit, tag or branch, for another kind, and in another session"
 }
 
 # talk_kinds: the second gate of SPEC-0008. A part of step_talk: the person
@@ -1339,7 +1417,7 @@ talk_kinds() {
   expect 200 "set the kind rules"
   new_worker
 
-  agent_row "$E" "$E_GEN" "$(eid 58)" "one-$RUN" "$s1" "$q" post.ask_merge
+  agent_row "$E" "$E_GEN" "$(eid 58)" "one-$RUN" "$s1" "$q" post.ask_merge '[]' '{"kind":"merge","repo":"acme/app","pr":43,"head":"543b7a1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f50"}'
   ruled_ts() { slack_get oauthco "/control/messages?channel=$E_CH_GEN" | jq -r --arg t "$q" '[.messages[] | select((.text // "") | contains($t))][0].ts // ""'; }
   has_ruled() { [ -n "$(ruled_ts)" ]; }
   wait_until 90 "the question under the rules in Slack" has_ruled

@@ -1,6 +1,7 @@
 package core_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -64,7 +65,8 @@ func (r approveRig) asks(t *testing.T, id string, change func(*core.Post)) core.
 	}
 	all := r.slack.Messages("C1")
 	r.clock.Advance(time.Second)
-	return core.Decision{ID: "click/" + id, Team: "T1", Channel: "C1", TS: all[len(all)-1].TS, User: "U1", Question: id, Decided: core.DecisionApproved, At: r.clock.Now()}
+	sent := r.slack.Sent()
+	return core.Decision{ID: "click/" + id, Team: "T1", Channel: "C1", TS: all[len(all)-1].TS, User: "U1", Question: id, Shown: sent[len(sent)-1].Shown, Decided: core.DecisionApproved, At: r.clock.Now()}
 }
 
 func (r approveRig) decide(t *testing.T, d core.Decision) {
@@ -371,5 +373,80 @@ func TestClickStoresTheDecision(t *testing.T) {
 	}
 	if _, ok := core.ParseDecision([]byte(`{"type":"event_callback"}`)); ok {
 		t.Fatal("an event is a decision")
+	}
+}
+
+// Refuse opens a form, and stores nothing until the person sends it.
+func TestRefuseAsksForTheReason(t *testing.T) {
+	w, forms, inbox := askDesk(t)
+	click := `{"id":"c1","team":"T1","channel":"C1","ts":"1.2","user":"U1","question":"` + question1 + `","decided":"refused"}`
+	if handled, err := w.desk.Click(bg, []byte(click)); !handled || err != nil {
+		t.Fatalf("Click = %v, %v", handled, err)
+	}
+	if got := forms.Refusing(); len(got) != 1 || got[0].Question != question1 || got[0].TS != "1.2" || inbox.Len() != 0 {
+		t.Fatalf("the form %+v, %d rows", got, inbox.Len())
+	}
+	// Slack does not open it: the person sees an error at the button
+	forms.Err = errors.New("down")
+	if handled, err := w.desk.Click(bg, []byte(click)); !handled || err == nil || inbox.Len() != 0 {
+		t.Fatalf("Click = %v, %v", handled, err)
+	}
+
+	send := func(reason, team, question string) (string, error) {
+		t.Helper()
+		form, err := json.Marshal(map[string]any{"refusal": core.Decision{ID: "T1/refuse/V1", Team: team, Channel: "C1", TS: "1.2", User: "U1", Question: question, Reason: reason}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		field, why, err := w.desk.SendAsk(bg, form)
+		if (why == "") != (field == "") || (why != "" && field != core.AskFieldText) {
+			t.Fatalf("field %q, why %q", field, why)
+		}
+		return why, err
+	}
+	if why, err := send("the key is AKIAIOSFODNN7EXAMPLE", "T1", question1); why == "" || err != nil || inbox.Len() != 0 {
+		t.Fatalf("a secret: %q, %v, %d rows", why, err, inbox.Len())
+	}
+	if _, err := send("x", "T1", "x"); !errors.Is(err, core.ErrBadInput) {
+		t.Fatalf("a bad question: %v", err)
+	}
+	if _, err := send("x", "T9", question1); !errors.Is(err, core.ErrNotFound) {
+		t.Fatalf("an unknown workspace: %v", err)
+	}
+	for range 2 { // Slack sends a form again
+		if why, err := send("  "+strings.Repeat("é", core.MaxReason+5)+" ", "T1", question1); why != "" || err != nil || inbox.Len() != 1 {
+			t.Fatalf("%q, %v, %d rows", why, err, inbox.Len())
+		}
+	}
+	rows, err := inbox.Next(bg, "ten", 10)
+	if err != nil || len(rows) != 1 {
+		t.Fatalf("%d rows, %v", len(rows), err)
+	}
+	d, ok := core.ParseDecision(rows[0].Payload)
+	if !ok || d.Decided != core.DecisionRefused || len([]rune(d.Reason)) != core.MaxReason || d.At.IsZero() {
+		t.Fatalf("%+v", d)
+	}
+}
+
+// A reason is one line of characters that a person can see.
+func TestTheReasonIsOneLine(t *testing.T) {
+	for in, want := range map[string]string{
+		"no\n\n*Approved by* \u202edana": "no *Approved by* dana", "\u200b \t\n": "", "très tard, 日本": "très tard, 日本",
+	} {
+		w, _, inbox := askDesk(t)
+		form, err := json.Marshal(map[string]any{"refusal": core.Decision{ID: "T1/refuse/V1", Team: "T1", Channel: "C1", TS: "1.2", User: "U1", Question: question1, Reason: in}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, why, err := w.desk.SendAsk(bg, form); why != "" || err != nil {
+			t.Fatalf("%q, %v", why, err)
+		}
+		rows, err := inbox.Next(bg, "ten", 10)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("%d rows, %v", len(rows), err)
+		}
+		if d, ok := core.ParseDecision(rows[0].Payload); !ok || d.Reason != want {
+			t.Errorf("%q became %q, want %q", in, d.Reason, want)
+		}
 	}
 }

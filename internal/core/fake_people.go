@@ -479,8 +479,9 @@ func (f *FakeWhisperer) Reply(_ context.Context, address, text string) error {
 // FakeAskForms is an AskForms that keeps the forms it opened. Its payload
 // is the JSON of an Ask.
 type FakeAskForms struct {
-	mu     sync.Mutex
-	opened []AskForm
+	mu       sync.Mutex
+	opened   []AskForm
+	refusing []Decision
 	// Bot is the token it takes ("" takes any), and Err, when set, is
 	// answered by OpenAsk.
 	Bot string
@@ -521,7 +522,48 @@ func (f *FakeAskForms) ReadAsk(payload []byte) (Ask, bool) {
 func (f *FakeAskForms) ReadDecision(payload []byte) (Decision, bool) {
 	var d Decision
 	err := json.Unmarshal(payload, &d)
+	if d.Trigger = "trig"; d.Decided != DecisionRefused {
+		d.Trigger = ""
+	}
 	return d, err == nil && d.Decided != ""
+}
+
+// OpenRefuse implements AskForms.
+func (f *FakeAskForms) OpenRefuse(ctx context.Context, bot string, d Decision) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch {
+	case f.Err != nil:
+		return f.Err
+	case f.Bot != "" && bot != f.Bot:
+		return ErrTokenInvalid
+	case d.Trigger == "":
+		return fmt.Errorf("%w: no trigger", ErrBadInput)
+	}
+	if end, limited := ctx.Deadline(); !limited || time.Until(end) > 3*time.Second {
+		return fmt.Errorf("%w: Slack waits for 3 seconds, and this call can take longer", ErrBadInput)
+	}
+	f.refusing = append(f.refusing, d)
+	return nil
+}
+
+// Refusing answers the clicks on Refuse that opened a form, in order.
+func (f *FakeAskForms) Refusing() []Decision {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.refusing)
+}
+
+// ReadRefusal implements AskForms: the payload is {"refusal": <a Decision>}.
+func (f *FakeAskForms) ReadRefusal(payload []byte) (Decision, bool) {
+	var p struct {
+		Refusal *Decision `json:"refusal"`
+	}
+	if json.Unmarshal(payload, &p) != nil || p.Refusal == nil {
+		return Decision{}, false
+	}
+	p.Refusal.Decided = DecisionRefused
+	return *p.Refusal, true
 }
 
 var _ AskForms = (*FakeAskForms)(nil)

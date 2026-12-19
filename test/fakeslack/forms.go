@@ -17,6 +17,8 @@ type Form struct {
 	ID   string
 	User string
 	View View
+	// Raw is the view as the gateway sent it.
+	Raw json.RawMessage
 }
 
 type text struct {
@@ -43,6 +45,7 @@ type View struct {
 		Type    string `json:"type"`
 		ID      string `json:"block_id"`
 		Label   *text  `json:"label"`
+		Option  bool   `json:"optional"`
 		Element struct {
 			Type    string   `json:"type"`
 			Action  string   `json:"action_id"`
@@ -94,10 +97,14 @@ func (v View) check() string {
 	return ""
 }
 
-// trigger makes a trigger for the command that a user types.
+// trigger makes a trigger for what a user does: a command, or a click.
 func (s *Server) trigger(user string) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.triggerLocked(user)
+}
+
+func (s *Server) triggerLocked(user string) string {
 	if s.triggers == nil {
 		s.triggers, s.forms = map[string]string{}, map[string]Form{}
 	}
@@ -132,7 +139,7 @@ func (s *Server) viewsOpen(w http.ResponseWriter, p map[string]string) {
 		return
 	}
 	delete(s.triggers, p["trigger_id"])
-	f := Form{ID: "V" + strings.ReplaceAll(s.nextTS(), ".", ""), User: user, View: v}
+	f := Form{ID: "V" + strings.ReplaceAll(s.nextTS(), ".", ""), User: user, View: v, Raw: json.RawMessage(p["view"])}
 	s.forms[user] = f
 	reply(w, map[string]any{"ok": true, "view": map[string]any{"id": f.ID}})
 }
@@ -152,6 +159,9 @@ func (f Form) Submission(team, agent, message string) ([]byte, error) {
 			}
 			one["selected_option"] = e.Options[i]
 		} else {
+			if message == "" && !b.Option {
+				return nil, fmt.Errorf("Slack does not send the form: %s is empty", b.ID)
+			}
 			one["value"] = message
 		}
 		values[b.ID] = map[string]any{e.Action: one}

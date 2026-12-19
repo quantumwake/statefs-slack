@@ -42,6 +42,7 @@ type Inbound interface {
 	CatchUpWake(l core.Link) <-chan struct{}
 	Drain(ctx context.Context, l core.Link) (int, error)
 	CatchUp(ctx context.Context, l core.Link) (int, error)
+	EndWindows(ctx context.Context, l core.Link) error
 	Hide(ctx context.Context, l core.Link, publicUntil time.Time) error
 	Resume(ctx context.Context, l core.Link) (bool, error)
 }
@@ -452,6 +453,7 @@ func (r *Runner) runLink(ctx context.Context, l core.Link) {
 	wg.Go(func() { _ = r.guard("the out loop of the link "+l.Conversation, func() { r.outLoop(ctx, l) }) })
 	wg.Go(func() { _ = r.guard("the in loop of the link "+l.Conversation, func() { r.inLoop(ctx, l) }) })
 	wg.Go(func() { _ = r.guard("the catch-up loop of the link "+l.Conversation, func() { r.catchUpLoop(ctx, l) }) })
+	wg.Go(func() { _ = r.guard("the approvals loop of the link "+l.Conversation, func() { r.windowLoop(ctx, l) }) })
 	wg.Wait()
 }
 
@@ -530,6 +532,24 @@ func (r *Runner) inLoop(ctx context.Context, l core.Link) {
 		case <-ctx.Done():
 			return
 		case <-wake:
+		}
+	}
+}
+
+// windowLoop takes the button Revoke away when an approval ended (SPEC-0010).
+// What fails is done on the next tick: a click on a button that stayed too
+// long does not count.
+func (r *Runner) windowLoop(ctx context.Context, l core.Link) {
+	tick := time.NewTicker(r.cfg.WaitFor)
+	defer tick.Stop()
+	for {
+		if err := r.parts.In.EndWindows(ctx, l); err != nil && ctx.Err() == nil {
+			r.parts.Log.Warn("a message with the button Revoke could not be updated", "conversation", l.Conversation, "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
 		}
 	}
 }

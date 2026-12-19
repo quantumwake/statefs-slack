@@ -22,7 +22,23 @@ const TagApprove = "approve"
 const (
 	DecisionApproved = "approved"
 	DecisionRefused  = "refused"
+	// DecisionRevoked takes an approval back (SPEC-0010). It is a second
+	// decision on the question, and it wins whatever its order.
+	DecisionRevoked = "revoked"
 )
+
+// Keys of content.slack of a decision (SPEC-0010).
+const (
+	keyDecidedAt = "decided_at" // when the gateway got the click
+	keyReason    = "reason"     // why the person refused, when they said it
+)
+
+// decidedAtForm is how decided_at is written: UTC, with milliseconds, the
+// same time as ts_ms of the row.
+const decidedAtForm = "2006-01-02T15:04:05.000Z"
+
+// MaxReason bounds the reason of a refusal, in characters.
+const MaxReason = 500
 
 // questionTTL is how long a question can be approved.
 const questionTTL = 24 * time.Hour
@@ -35,7 +51,7 @@ func IsApprovalQuestion(p Post) bool {
 	return asks && IsSessionID(p.Session)
 }
 
-// Decision is a click on Approve or Refuse.
+// Decision is a click on Approve or Revoke, or the form that Refuse opens.
 type Decision struct {
 	// ID names the click: Slack can send it again.
 	ID string `json:"id"`
@@ -47,9 +63,16 @@ type Decision struct {
 	User    string `json:"user"`
 	// Question is the event id of the question, as the button holds it.
 	Question string `json:"question"`
-	// Decided is DecisionApproved or DecisionRefused.
-	Decided string    `json:"decided"`
-	At      time.Time `json:"at"`
+	// Decided is DecisionApproved, DecisionRefused or DecisionRevoked.
+	Decided string `json:"decided"`
+	// Shown is the mark of the action that the message showed (OutMessage).
+	Shown string `json:"shown,omitempty"`
+	// Reason is why the person refused, or "".
+	Reason string    `json:"reason,omitempty"`
+	At     time.Time `json:"at"`
+	// Trigger opens a form for the person who clicked, for 3 seconds. It is
+	// never stored.
+	Trigger string `json:"-"`
 }
 
 // decisionType marks an inbox row that holds a Decision (see askType).
@@ -96,7 +119,23 @@ func decisionPost(q Post, d Decision, handle, member string) Post {
 		"member": member, "address": AddressButton, "decision": d.Decided, "question": q.EventID,
 		// The place of the question that was shown: a number that nobody
 		// can choose. An agent compares it with where its own was stored.
-		"position": q.Position,
+		"position":   q.Position,
+		keyDecidedAt: d.At.UTC().Format(decidedAtForm),
+	}
+	text, id := decisionWord(d.Decided)+" in Slack by "+member+".", DecisionID(q.EventID, time.UnixMilli(q.TSMs))
+	switch d.Decided {
+	case DecisionRevoked:
+		id = revokeID(q)
+	case DecisionRefused:
+		if d.Reason != "" {
+			info[keyReason] = d.Reason
+			text += " Reason from " + member + ": " + d.Reason
+		}
+	}
+	if needs, _ := ApprovalNeeds(q); needs != "" {
+		if a, why := ActionOf(q, needs); why == "" {
+			info[keyAction] = a.stored
+		}
 	}
 	if name := CleanHandle(handle); name != "" {
 		info["name"] = name
@@ -108,22 +147,24 @@ func decisionPost(q Post, d Decision, handle, member string) Post {
 		info[keyNeeds] = needs // the permission that the question needed
 	}
 	return Post{
-		EventID: DecisionID(q.EventID, time.UnixMilli(q.TSMs)), Kind: kind, Role: "user", Source: SourceBridge,
+		EventID: id, Kind: kind, Role: "user", Source: SourceBridge,
 		Participant: SlackParticipant(handle, who), Identity: "slack:" + who,
 		Tags: []string{TagBridge, TagSlack, TagExternal, TagApprove}, TSMs: d.At.UnixMilli(),
-		Text: decisionWord(d.Decided) + " in Slack by " + member + ".", Position: -1,
+		Text: text, Position: -1,
 		To: q.Session, ReplyTo: q.EventID, Content: map[string]any{"slack": info},
 	}
 }
 
-// Decide carries a click on Approve or Refuse: it checks the person,
+// Decide carries a click on Approve, Refuse or Revoke: it checks the person,
 // answers the agent one time, and shows the decision on the message. It
 // answers nil when the click is done: carried, or refused with a private
 // answer. After an error the caller tries the same click again.
 func (i *Inbound) Decide(ctx context.Context, d Decision) error {
 	late := i.clock.Now().Sub(d.At) > askTTL
 	l, lock, ok := i.linkOf(d.Channel)
-	if !ok && !late {
+	// A revocation is tried for as long as an approval can last: to give up
+	// leaves a permission that a person took away.
+	if !ok && (!late || d.Decided == DecisionRevoked && i.clock.Now().Sub(d.At) < maxActionWindow()) {
 		return ErrNotRunning
 	}
 	refuse := func(note string) error {
@@ -136,6 +177,9 @@ func (i *Inbound) Decide(ctx context.Context, d Decision) error {
 		tooLate  = "statefs could not take your click in time. Click again."
 		answered = "Somebody has already answered this question."
 	)
+	if !ok && d.Decided == DecisionRevoked {
+		return refuse("statefs could not take your click on Revoke in time. The approval has ended now.")
+	}
 	if !ok {
 		return refuse(tooLate)
 	}
@@ -144,7 +188,11 @@ func (i *Inbound) Decide(ctx context.Context, d Decision) error {
 	if err := i.flush(ctx, l); err != nil {
 		return err
 	}
-	if d.Decided != DecisionApproved && d.Decided != DecisionRefused {
+	switch d.Decided {
+	case DecisionApproved, DecisionRefused:
+	case DecisionRevoked:
+		return i.revoke(ctx, l, d, refuse)
+	default:
 		return nil
 	}
 	// An answer that failed may be stored all the same, and only the reply
@@ -171,6 +219,19 @@ func (i *Inbound) Decide(ctx context.Context, d Decision) error {
 		needs, known := ApprovalNeeds(q)
 		if !known {
 			return refuse("This question asks for something that statefs does not know, so it cannot be answered here. Ask the agent to ask again.")
+		}
+		if needs != "" && d.Decided == DecisionApproved {
+			if _, why := ActionOf(q, needs); why != "" {
+				return refuse(why + ", so nobody can approve this question. Ask the agent to ask again, and to name the action.")
+			}
+			// An older version of the gateway showed questions with no action.
+			// The person approves what the message said, so it must say it.
+			if m, ok := Render(q, l, i.cfg.State, MarkdownBlockBytes); !ok || m.Shown != d.Shown {
+				if !ok || i.slack.Update(ctx, d.TS, m) != nil {
+					return refuse("Your click did not count: this message does not show what you approve. Ask the agent to ask again.")
+				}
+				return refuse("Your click did not count: the message did not show what you approve. It shows it now. Read it, and click again.")
+			}
 		}
 		// A refusal is the safe side: the person who may answer a usual
 		// question may refuse any question. Only an approval needs the
@@ -214,35 +275,49 @@ func (i *Inbound) Decide(ctx context.Context, d Decision) error {
 	i.cfg.State.SetDecided(l.ConversationID, d.Question)
 	i.cfg.Observe.tell(l, ObsDecided)
 	// The row waits in memory when the journal does not take it now.
-	_ = i.record(ctx, l, JournalEntry{Type: EntryDecision, Conversation: l.Conversation, ConversationID: l.ConversationID, Channel: l.Channel, EventID: d.Question, TS: w.click.TS, Dir: w.click.Decided})
+	_ = i.record(ctx, l, JournalEntry{Type: EntryDecision, Conversation: l.Conversation, ConversationID: l.ConversationID, Channel: l.Channel, EventID: d.Question, TS: w.click.TS, Dir: w.click.Decided, Position: unixMilli(windowEnd(w.question, w.answer))})
 
 	// The message loses its buttons. A courtesy: a click on a button that
 	// stayed is answered in private.
-	if m, ok := Render(w.question, l, i.cfg.State, MarkdownBlockBytes); ok {
-		m.Buttons, m.Decision = "", decisionWord(w.click.Decided)+" by <@"+CleanID(w.click.User)+"> ("+EscapeSlack(w.member)+")"
-		_ = i.slack.Update(ctx, w.click.TS, m)
-	}
+	i.show(ctx, l, w.click.TS, w.question, w.answer, nil)
 	if w.click.ID != d.ID {
 		return refuse(answered)
 	}
 	return nil
 }
 
-// question reads the question that a click answers from the conversation
-// itself. It answers ErrNotFound unless the bridge showed this very post in
-// this very message, it asks for an approval, and it is young enough.
+// unixMilli is the time in Unix milliseconds, and 0 for the zero time.
+func unixMilli(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.UnixMilli()
+}
+
+// question reads the question that a click answers (shown), when it is young
+// enough, else ErrNotFound.
 func (i *Inbound) question(ctx context.Context, l Link, d Decision) (Post, error) {
-	pair, ok := i.cfg.State.Post(l.Channel, d.TS)
+	if d.At.Sub(TSTime(d.TS)) > questionTTL {
+		return Post{}, ErrNotFound
+	}
+	return i.shown(ctx, l, d.TS, d.Question)
+}
+
+// shown reads the question of a message from the conversation itself. It
+// answers ErrNotFound unless the bridge showed this very post in this very
+// message, and it asks for an approval.
+func (i *Inbound) shown(ctx context.Context, l Link, ts, question string) (Post, error) {
+	pair, ok := i.cfg.State.Post(l.Channel, ts)
 	// A pair with no position (an old journal row) cannot be checked: the
 	// safe side is to refuse.
-	if !ok || pair.Dir != DirOut || pair.Position == NoPosition || pair.EventID != d.Question || d.At.Sub(TSTime(d.TS)) > questionTTL {
+	if !ok || pair.Dir != DirOut || pair.Position == NoPosition || pair.EventID != question {
 		return Post{}, ErrNotFound
 	}
 	posts, err := i.conv.Scan(ctx, l.ConversationID, pair.Position, 1)
 	if err != nil {
 		return Post{}, fmt.Errorf("read the question in %s: %w", l.Conversation, err)
 	}
-	if len(posts) != 1 || posts[0].EventID != d.Question || !IsApprovalQuestion(posts[0]) {
+	if len(posts) != 1 || posts[0].EventID != question || !IsApprovalQuestion(posts[0]) {
 		return Post{}, ErrNotFound
 	}
 	// The row that was shown must be the first one with its id.
@@ -283,8 +358,11 @@ func (i *Inbound) setDeciding(conversationID, question string, w deciding) {
 }
 
 func decisionWord(decided string) string {
-	if decided == DecisionRefused {
+	switch decided {
+	case DecisionRefused:
 		return "Refused"
+	case DecisionRevoked:
+		return "Revoked"
 	}
 	return "Approved"
 }

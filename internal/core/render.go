@@ -107,6 +107,9 @@ func Render(p Post, l Link, pairs PairLookup, maxBytes int) (OutMessage, bool) {
 	// Nobody approves a question that they cannot read to its end.
 	if approval {
 		m = approvalButtons(m, p)
+		if m.Action != "" {
+			m.Fallback = cutEscaped(ctx+"\n"+m.Action+"\n"+body, FallbackBytes, note)
+		}
 	}
 	return m, true
 }
@@ -141,6 +144,8 @@ func approvalButtons(m OutMessage, p Post) OutMessage {
 		return m
 	}
 	m.Buttons = p.EventID
+	line, approvable := actionLine(p)
+	m.Action, m.NoApprove, m.Shown = line, !approvable, shownMark(line)
 	// The name is what the agent says of itself. The stamp is the
 	// account that it really wrote with.
 	if p.By != "" {

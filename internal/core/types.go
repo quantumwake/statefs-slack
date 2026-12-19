@@ -48,9 +48,18 @@ type Message struct {
 // message is plain text: Fallback only.
 type OutMessage struct {
 	Channel, ThreadTS, Username, IconEmoji, Context, Markdown, Fallback string
+	// Action (mrkdwn) says what the agent asks to do (SPEC-0010).
+	Action string
 	// Buttons, when not empty, is the event id of the question that the
-	// message shows: it gets the buttons Approve and Refuse.
-	Buttons string
+	// message shows: it gets the buttons Approve and Refuse. NoApprove leaves
+	// Approve out: nobody can approve the question.
+	Buttons   string
+	NoApprove bool
+	// Shown is the mark of Action that the button Approve carries.
+	Shown string
+	// Revoke, when not empty, is the event id of the question whose approval
+	// the button Revoke takes back.
+	Revoke string
 	// Decision (mrkdwn) says who answered the question.
 	Decision string
 }
@@ -142,7 +151,8 @@ const (
 
 // JournalEntry is one journal row. Type says which fields are used: pair
 // uses EventID, Channel, TS, ThreadTS, Thread, Dir, Session; out uses Position; in,
-// floor and hidden use TS. Conversation and Channel are set on every row.
+// floor and hidden use TS; decision uses EventID, TS, Dir (the decision) and
+// Position (when the window of an approval ends, in Unix ms; 0 is none). Conversation and Channel are set on every row.
 type JournalEntry struct {
 	Type         string
 	Conversation string

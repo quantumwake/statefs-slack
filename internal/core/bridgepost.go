@@ -3,6 +3,7 @@ package core
 import (
 	"fmt"
 	"strings"
+	"time"
 )
 
 // CheckBridgePost answers why the bridge must not write a post, or nil
@@ -54,6 +55,8 @@ func CheckBridgePost(p Post) error {
 		return fmt.Errorf("%w: a %s with the decision %q", ErrBadPost, p.Kind, postInfo(p, "decision"))
 	case !validQuestionKind(p):
 		return fmt.Errorf("%w: a post.decision names the kind of its question, and no other post does", ErrBadPost)
+	case decides && !validDecision(p):
+		return fmt.Errorf("%w: a decision is approved, refused or revoked, at the time of its row, for the action of its question", ErrBadPost)
 	case decides && !validPosition(p):
 		return fmt.Errorf("%w: a decision names the position of its question", ErrBadPost)
 	case decides && (p.To == "" || p.ReplyTo == "" || p.ReplyTo != postInfo(p, "question")):
@@ -109,6 +112,33 @@ func validQuestionKind(p Post) bool {
 	kind, _ := v.(string)
 	_, known := askKinds[kind]
 	return known
+}
+
+// validDecision tells if the words of a decision fit together (SPEC-0010): a
+// word that is known, the time of the row, a reason only on a refusal, and an
+// action of the kind that the question needs. An approval of a merge, a
+// release or a delete always names its action.
+func validDecision(p Post) bool {
+	info, _ := p.Content["slack"].(map[string]any)
+	decided := postInfo(p, "decision")
+	if decided != DecisionApproved && decided != DecisionRefused && decided != DecisionRevoked {
+		return false
+	}
+	if info[keyDecidedAt] != time.UnixMilli(p.TSMs).UTC().Format(decidedAtForm) {
+		return false
+	}
+	if reason, has := info[keyReason]; has && (decided != DecisionRefused || postInfo(p, keyReason) == "" || reason != postInfo(p, keyReason)) {
+		return false
+	}
+	needs := postInfo(p, keyNeeds)
+	if p.Kind == kindDecision {
+		needs = askKinds[postInfo(p, keyQuestionKind)]
+	}
+	if _, has := info[keyAction]; !has {
+		return needs == "" || decided != DecisionApproved
+	}
+	_, why := ActionOf(Post{Content: map[string]any{keyAction: info[keyAction]}}, needs)
+	return why == ""
 }
 
 // validPosition tells if a decision has content.slack.position: a whole

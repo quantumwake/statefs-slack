@@ -155,14 +155,14 @@ func TestAnOldButtonOfADuplicateIsRefused(t *testing.T) {
 func TestADecisionNeedsThePositionOfItsQuestion(t *testing.T) {
 	post := core.Post{
 		Kind: "post.answer", Participant: "slack:dana", Tags: []string{core.TagBridge, core.TagSlack}, To: sessP, ReplyTo: question1,
-		Content: map[string]any{"slack": map[string]any{"member": "dana", "decision": "approved", "question": question1, "position": int64(7)}},
+		Content: map[string]any{"slack": map[string]any{"member": "dana", "decision": "approved", "decided_at": epoch, "question": question1, "position": int64(7)}},
 	}
 	if err := core.CheckBridgePost(post); err != nil {
 		t.Fatal(err)
 	}
 	for name, v := range map[string]any{"missing": nil, "a string": "7", "negative": int64(-1), "a fraction": 1.5} {
 		p := post
-		p.Content = map[string]any{"slack": map[string]any{"member": "dana", "decision": "approved", "question": question1}}
+		p.Content = map[string]any{"slack": map[string]any{"member": "dana", "decision": "approved", "decided_at": epoch, "question": question1}}
 		if v != nil {
 			p.Content["slack"].(map[string]any)["position"] = v
 		}

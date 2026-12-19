@@ -14,7 +14,12 @@ import (
 // needsAsk makes an agent ask a question that holds content.needs = needs.
 func (r approveRig) needsAsk(t *testing.T, id string, needs any) core.Decision {
 	t.Helper()
-	return r.asks(t, id, func(p *core.Post) { p.Content = map[string]any{"needs": needs} })
+	return r.asks(t, id, func(p *core.Post) {
+		p.Content = map[string]any{"needs": needs}
+		if word, _ := needs.(string); actionContent(word) != nil {
+			p.Content["action"] = actionOf(word)
+		}
+	})
 }
 
 func (r approveRig) answerRows() (out []core.Post) {
@@ -260,8 +265,11 @@ func TestSubPermissionsCountOnlyWithInstruct(t *testing.T) {
 
 func TestCheckBridgePostNeeds(t *testing.T) {
 	decision := func(change func(info map[string]any)) core.Post {
-		info := map[string]any{"member": "dana", "decision": "approved", "question": question1, "position": int64(3), "needs": "merge"}
+		info := map[string]any{"member": "dana", "decision": "approved", "question": question1, "position": int64(3), "needs": "merge", "decided_at": epoch}
 		change(info)
+		if needs, _ := info["needs"].(string); actionOf(needs) != nil {
+			info["action"] = actionOf(needs)
+		}
 		return core.Post{Kind: "post.answer", Participant: "slack:dana", Tags: []string{core.TagBridge, core.TagSlack}, To: sessP, ReplyTo: question1, Content: map[string]any{"slack": info}}
 	}
 	for name, c := range map[string]struct {
