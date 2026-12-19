@@ -45,7 +45,7 @@
 # uses only the fake Slack and made-up tokens, and calls no real service.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-unset KUBECONFIG
+. test/e2e/home.sh
 
 : "${STATEFS_DIR:?set STATEFS_DIR to a statefs checkout (it brings statefs up on kind)}"
 STATEFS_DIR=$(cd "$STATEFS_DIR" && pwd)
@@ -88,8 +88,7 @@ say() { printf '\n== %s\n' "$*"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 kubectl() { command kubectl --kubeconfig "$KCFG" --context "$CTX" "$@"; }
 helm() { command helm --kubeconfig "$KCFG" --kube-context "$CTX" "$@"; }
-# HOME is the rig's: the client would sign in with the identity file of the person who runs this.
-admin() { HOME="$STATE" "$PY" -I test/e2e/admin.py "$STATE" "$PORT" "$@"; }
+admin() { "$PY" -I test/e2e/admin.py "$STATE" "$PORT" "$@"; }
 
 # guard: the kubeconfig is the demo's, its context is kind-<name>, and its
 # server is local. Runs before any step that talks to the cluster.
@@ -143,7 +142,7 @@ ensure_fake() {
   PF_PID=$!
   wait_until 30 "the fake Slack's port-forward" fake_up
 }
-cleanup() { [ -z "$PF_PID" ] || { kill "$PF_PID" 2>/dev/null || true; wait "$PF_PID" 2>/dev/null || true; }; }
+cleanup() { [ -z "$PF_PID" ] || { kill "$PF_PID" 2>/dev/null || true; wait "$PF_PID" 2>/dev/null || true; }; home_down; }
 trap cleanup EXIT
 slack_get() { curl -fsS "localhost:$FAKE_PORT$1"; }
 slack_post() {

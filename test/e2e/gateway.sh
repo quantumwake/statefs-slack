@@ -135,7 +135,7 @@
 # uses only the fake Slack and made-up tokens, and calls no real service.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
-unset KUBECONFIG
+. test/e2e/home.sh
 
 : "${STATEFS_DIR:?set STATEFS_DIR to a statefs checkout (it brings statefs up on kind)}"
 STATEFS_DIR=$(cd "$STATEFS_DIR" && pwd)
@@ -184,8 +184,7 @@ say() { printf '\n== %s\n' "$*"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 kubectl() { command kubectl --kubeconfig "$KCFG" --context "$CTX" "$@"; }
 helm() { command helm --kubeconfig "$KCFG" --kube-context "$CTX" "$@"; }
-# HOME is the rig's: the client would sign in with the identity file of the person who runs this.
-gwadmin() { HOME="$STATE" "$PY" -I test/e2e/gateway_admin.py "$STATE" "$PORT" "$@"; }
+gwadmin() { "$PY" -I test/e2e/gateway_admin.py "$STATE" "$PORT" "$@"; }
 
 # guard: the kubeconfig is the rig's, its context is kind-<name>, and its
 # server is local. Runs before any step that talks to the cluster.
@@ -244,6 +243,16 @@ parley_check() {
   case "$want,$line" in 0,"approved: "*|1,"refused: "*|1,"revoked: "*|2,"no proof, do not act: "*) ;; *) fail "$what: exit $code with the line: $line" ;; esac
   case "$line" in *"$words"*) ;; *) fail "$what: the line does not say '$words': $line" ;; esac
 }
+# gate_check <exit> <words> <what> <question> <command>: `parley gate check`, which
+# an agent's hook runs before each command, ends with that code for this command
+# with this approval, and its reason has these words. The command never runs.
+gate_check() {
+  local want=$1 words=$2 what=$3 line code=0
+  line=$(parley gate check -- "PARLEY_APPROVAL=$4 PARLEY_CHANNEL=$PARLEY_CHANNEL $5") || code=$?
+  [ "$code" = "$want" ] || fail "$what: parley gate check ended with $code, want $want: $line"
+  [ "$(jq -r .allow <<<"$line")" = "$([ "$want" = 0 ] && echo true || echo false)" ] || fail "$what: exit $code with $line"
+  case "$(jq -r .reason <<<"$line")" in *"$words"*) ;; *) fail "$what: the reason does not say '$words': $line" ;; esac
+}
 
 # ---- the fake Slack: a port-forward and its control API ---------------------------
 PF_PIDS=()
@@ -255,7 +264,7 @@ ensure_fake() {
   PF_PIDS+=($!)
   wait_until 30 "the fake Slack's port-forward" fake_up
 }
-cleanup() { local p; for p in "${PF_PIDS[@]:-}"; do [ -z "$p" ] || { kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true; }; done; }
+cleanup() { local p; for p in "${PF_PIDS[@]:-}"; do [ -z "$p" ] || { kill "$p" 2>/dev/null || true; wait "$p" 2>/dev/null || true; }; done; home_down; }
 trap cleanup EXIT
 # slack_get <team> <path>, slack_post <team> <path> [body]: the control API of one workspace.
 slack_get() { curl -fsS "localhost:$FAKE_PORT/t/$1$2"; }
@@ -1332,23 +1341,50 @@ talk_parley() {
   answers_to() { rows_q "$E" "$E_GEN" '[.[] | select((.reply_to // "") == "'"$1"'")] | length'; }
   has_answer() { [ "$(answers_to "$1")" -ge 1 ]; }
 
-  local head=543b7a1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f50
+  local head=543b7a1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f50 wrong=0000000000000000000000000000000000000001
+  local merge="gh pr merge 44 -R acme/app --squash --match-head-commit $head"
   parley_asks ask_merge "parley asks to merge $RUN" "repo=acme/app,pr=44,head=$head"; yes=$ASKED
   parley_check 2 "no answer with the gateway's stamp (0 without" "before the click" "$yes" --needs merge
+  gate_check 1 "not approved: no proof" "the merge before the click" "$yes" "$merge"
   out=$(click "$E_USER" Approve); [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "a click was answered $(jq -c . <<<"$out")"
   wait_until 60 "the answer to the question of parley" has_answer "$yes"
   parley_check 0 "(needs merge)" "after Approve" "$yes" --needs merge
   parley_check 2 "use --needs merge" "a yes for a merge, with no --needs" "$yes"
   parley_check 2 "needs merge, not release" "a yes for a merge, for a release" "$yes" --needs release
+  gate_check 1 "the approval is for PR 44, not PR 46" "another pull request" "$yes" "${merge/44/46}"
+  gate_check 1 "the approval is for repo acme/app" "another repository" "$yes" "${merge/acme\/app/acme/web}"
+  gate_check 1 "the head commit is not the approved head" "another commit" "$yes" "${merge/$head/$wrong}"
+  gate_check 1 "not approved: no proof" "a release with the approval of a merge" "$yes" "gh release create v1.2.3 -R acme/app --target $head"
+  PARLEY_SESSION=44444444-dddd-4ddd-8ddd-000000000005 gate_check 1 "posted by another session" "the merge in another session" "$yes" "$merge"
+  gate_check 0 "approved merge" "the merge that the person approved" "$yes" "$merge"
+  gate_check 1 "used before" "the same merge a second time" "$yes" "$merge"
   out=$(click "$E_USER" Revoke); [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "a click was answered $(jq -c . <<<"$out")"
   two_answers() { [ "$(answers_to "$yes")" = 2 ]; }
   wait_until 60 "the revocation of the approval of parley" two_answers
   parley_check 1 "(needs merge)" "after Revoke" "$yes" --needs merge
+  gate_check 1 "not approved: revoked" "the merge after Revoke" "$yes" "$merge"
 
   parley_asks ask_merge "parley asks to merge again $RUN" "repo=acme/app,pr=45,head=$head"; no=$ASKED
   refuse ""
   wait_until 60 "the refusal to the question of parley" has_answer "$no"
   parley_check 1 "(needs merge)" "after Refuse" "$no" --needs merge
+  gate_check 1 "not approved: refused" "the merge after Refuse" "$no" "${merge/44/45}"
+
+  # A release and a delete: the same way, each with its own permission.
+  gw "$te" PUT "$perms" "$(jq -nc --arg u "$E_USER" --arg m "$member" '{release:{mode:"selected",users:[{slack_user:$u,member:$m}]},delete:{mode:"selected",users:[{slack_user:$u,member:$m}]}}')"
+  expect 200 "give Release and Delete"
+  approves() {
+    out=$(click "$E_USER" Approve); [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "a click was answered $(jq -c . <<<"$out")"
+    wait_until 60 "the answer to the question of parley" has_answer "$ASKED"
+  }
+  parley_asks ask_release "parley asks to release v1.2.4 $RUN" "repo=acme/app,tag=v1.2.4,head=$head"
+  approves
+  gate_check 1 "the approval is for tag v1.2.4, not v1.2.5" "another tag" "$ASKED" "gh release create v1.2.5 -R acme/app --target $head"
+  gate_check 0 "approved release" "the release that the person approved" "$ASKED" "gh release create v1.2.4 -R acme/app --target $head"
+  parley_asks ask_delete "parley asks to delete $RUN" "target=feat/old,repo=acme/app"
+  approves
+  gate_check 1 "the approval is for feat/old, not feat/new" "another branch" "$ASKED" "git push https://github.com/acme/app.git --delete feat/new"
+  gate_check 0 "approved delete" "the delete that the person approved" "$ASKED" "git push https://github.com/acme/app.git --delete feat/old"
 
   # An administrator writes the words of the gateway, in both forms: the member stamps the true writer, so it is no proof.
   parley_asks ask_release "parley asks to release $RUN" "repo=acme/app,tag=v1.2.3,head=$head"; forged=$ASKED
@@ -1363,6 +1399,7 @@ talk_parley() {
   [ "$(answers_to "$forged")" = 2 ] || fail "the false answers are not in the conversation"
   parley_check 2 "no answer with the gateway's stamp (2 without" "a false answer of an administrator" "$forged" --needs release
   echo "PASS talk parley: the true parley asks, and its check says yes after Approve, and no after Revoke and after Refuse; it finds no proof before the click, with no --needs, with another --needs, and for a false answer in the old and the new form"
+  echo "PASS talk gate: parley gate check lets the approved merge, release and delete pass, the merge one time only; it stops the merge before the click, after Revoke and after Refuse, for another pull request, repository, commit, tag or branch, for another kind, and in another session"
 }
 
 # talk_kinds: the second gate of SPEC-0008. A part of step_talk: the person
