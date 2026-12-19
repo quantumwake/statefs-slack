@@ -98,9 +98,11 @@ These fields are new, beside those of SPEC-0006 A3 and SPEC-0008:
 | Slack does not take the new message | The gateway tries five more times, with more time between them (about 15 minutes). The decision counts all the same. |
 | The worker stops after it stored a decision | The next worker finds the decision in the channel, and changes the message. |
 | A person with no permission clicks Refuse, or somebody answered the question before | The form opens all the same. After it is sent, the person gets a private line that says why it did not count. |
-| The revocation cannot be stored | The worker tries again for 1 hour, the longest time that an approval lasts. Until it is stored, the approval counts. |
+| The revocation cannot be stored | The worker tries again, for at least 1 hour, the longest time that an approval lasts. Until it is stored, the approval counts. |
 | The kind rules of the channel do not allow `post.decision` | Nothing is stored and nothing is tried again. The person gets a private line, and the approval still counts. |
 
 ## 7. Order of the releases
 
 A parley that sends `content.action` (`parley post --action`) must be released first. A question for a merge, a release or a delete from an older parley names no action, so nobody can approve it in Slack after this version of the gateway is deployed.
+
+Inside the gateway, the API process and the worker can have different versions for a short time. An API process of the older version answers a click on a new Approve with an error, and nothing is stored. The person clicks again after the update. After a roll back, the agent must ask again.

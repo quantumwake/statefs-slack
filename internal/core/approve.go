@@ -177,6 +177,9 @@ func (i *Inbound) Decide(ctx context.Context, d Decision) error {
 		tooLate  = "statefs could not take your click in time. Click again."
 		answered = "Somebody has already answered this question."
 	)
+	if !ok && d.Decided == DecisionRevoked {
+		return refuse("statefs could not take your click on Revoke in time. The approval has ended now.")
+	}
 	if !ok {
 		return refuse(tooLate)
 	}

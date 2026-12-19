@@ -185,11 +185,10 @@ func (s *State) applyWindow(e JournalEntry) {
 // stopped before it changed the message (known is false).
 func (s *State) reshowDecided(channel, question, at string, known bool) {
 	s.mu.Lock()
-	pairs := []Pair{s.byEvent[question], s.later[question]}
-	s.mu.Unlock()
-	for _, p := range pairs {
-		if p.Channel == channel && p.Dir == DirOut && (!known || p.TS != at) {
-			s.setReshow(Reshow{Channel: channel, TS: p.TS, Question: question, At: s.clock.Now()})
+	defer s.mu.Unlock()
+	for _, p := range s.order {
+		if p.EventID == question && p.Channel == channel && p.Dir == DirOut && (!known || p.TS != at) {
+			s.reshow[tsKey(channel, p.TS)] = Reshow{Channel: channel, TS: p.TS, Question: question, At: s.clock.Now()}
 		}
 	}
 }

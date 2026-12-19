@@ -22,7 +22,7 @@ const ulid1 = "01J6AAAAAAAAAAAAAAAAAAAA30"
 func TestTheButtonsOfAnApproval(t *testing.T) {
 	fs, c := newWorld(t)
 	k := NewChecker(CheckerConfig{APIURL: fs.URL})
-	m := core.OutMessage{Channel: "C1", Username: "coder-two", Context: "question", Markdown: "May I merge?", Fallback: "May I merge?", Buttons: ulid1}
+	m := core.OutMessage{Channel: "C1", Username: "coder-two", Context: "question", Markdown: "May I merge?", Fallback: "May I merge?", Buttons: ulid1, Shown: "0a1b2c3d4e5f6071"}
 	ts, err := c.Post(bg, m)
 	if err != nil {
 		t.Fatal(err)
@@ -36,6 +36,9 @@ func TestTheButtonsOfAnApproval(t *testing.T) {
 		d, ok := k.ReadDecision(payload)
 		if !ok || d.Decided != want || d.Question != ulid1 || d.Team != "T0FAKE" || d.Channel != "C1" || d.TS != ts || d.User != "U1" || d.ID == "" || ids[d.ID] {
 			t.Fatalf("%s: %+v, %v", label, d, ok)
+		}
+		if (d.Shown == m.Shown) != (label == "Approve") {
+			t.Fatalf("%s has the mark %q", label, d.Shown)
 		}
 		ids[d.ID] = true
 		if _, ok := k.ReadAsk(payload); ok {

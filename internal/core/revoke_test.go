@@ -338,39 +338,61 @@ func TestARevocationThatNoMessageShowsIsShownAfterARestart(t *testing.T) {
 	}
 }
 
-// One conversation in two channels: each message shows the decision, whatever
-// the channel of the click, and the approval can be revoked in both.
+// One conversation in three channels: each message shows the decision,
+// whatever the channel of the click, also when a later row has the id of the
+// question. The approval can be revoked in each.
 func TestTheMessagesOfAllChannelsShowTheDecision(t *testing.T) {
 	r := newApproveRig(t)
 	r.set(t, core.PermInstruct, core.TalkAll, t0)
 	r.set(t, core.PermMerge, core.TalkAll, t0)
-	second := core.Link{Conversation: r.link.Conversation, ConversationID: r.link.ConversationID, Channel: "C2"}
-	r.slack.AddChannel(core.Channel{ID: "C2", Name: "two", Member: true})
-	r.in.Attach(second)
+	var others []core.Link
+	for _, channel := range []string{"C2", "C3"} {
+		l := core.Link{Conversation: r.link.Conversation, ConversationID: r.link.ConversationID, Channel: channel}
+		r.slack.AddChannel(core.Channel{ID: channel, Name: channel, Member: true})
+		r.in.Attach(l)
+		others = append(others, l)
+	}
 	pump := func() {
 		t.Helper()
-		if _, err := r.out.Pump(bg, second); err != nil {
-			t.Fatal(err)
-		}
-		if err := r.in.EndWindows(bg, second); err != nil {
-			t.Fatal(err)
+		for _, l := range others {
+			if _, err := r.out.Pump(bg, l); err != nil {
+				t.Fatal(err)
+			}
+			if err := r.in.EndWindows(bg, l); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	pump()
 	d := r.askKind(t, "post.ask_merge", actionContent(core.PermMerge))
 	pump()
-	other := r.slack.Messages("C2")
+	shown := map[string]string{}
+	for _, l := range others {
+		all := r.slack.Messages(l.Channel)
+		shown[l.Channel] = all[len(all)-1].TS
+	}
+	r.post(question1, "post.comment", "a later row with the same id", nil)
+	pump()
+
+	check := func(what string, right func(core.Updated) bool) {
+		t.Helper()
+		last := map[string]core.Updated{}
+		for _, m := range r.slack.Updates() {
+			last[m.Channel+m.TS] = m
+		}
+		for channel, ts := range shown {
+			if m, ok := last[channel+ts]; !ok || !right(m) {
+				t.Errorf("%s, %s: %+v", what, channel, m)
+			}
+		}
+	}
 	r.decide(t, d)
 	pump()
-	if m := r.last(t); m.TS != other[len(other)-1].TS || m.Channel != "C2" || m.Revoke != question1 || m.Buttons != "" {
-		t.Fatalf("after the approval: %+v", m)
-	}
+	check("after the approval", func(m core.Updated) bool { return m.Revoke == question1 && m.Buttons == "" })
 	d.ID, d.Decided, d.At = "revoke", core.DecisionRevoked, r.clock.Now()
 	r.decide(t, d)
 	pump()
-	if m := r.last(t); m.Channel != "C2" || m.Revoke != "" || !strings.Contains(m.Decision, "Revoked by") {
-		t.Fatalf("after the revocation: %+v", m)
-	}
+	check("after the revocation", func(m core.Updated) bool { return m.Revoke == "" && strings.Contains(m.Decision, "Revoked by") })
 }
 
 // The link does not run. A click on Approve is given up after 10 minutes, and
@@ -390,5 +412,14 @@ func TestARevocationWaitsForItsLink(t *testing.T) {
 	r.in.Detach("C1")
 	r.clock.Advance(time.Hour)
 	r.decide(t, d)
-	r.said(t, "Click again")
+	r.said(t, "has ended now")
+}
+
+// A person with no right makes the gateway read nothing of the conversation.
+func TestARevokeChecksThePersonFirst(t *testing.T) {
+	r, d := approved(t, core.PermMerge)
+	d.User = "U2"
+	r.conv.Fail("Scan", nil) // the read of the question
+	r.conv.Fail("Scan", errors.New("a read that nobody needs"))
+	r.decide(t, d)
 }

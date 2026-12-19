@@ -529,7 +529,7 @@ func (f *FakeAskForms) ReadDecision(payload []byte) (Decision, bool) {
 }
 
 // OpenRefuse implements AskForms.
-func (f *FakeAskForms) OpenRefuse(_ context.Context, bot string, d Decision) error {
+func (f *FakeAskForms) OpenRefuse(ctx context.Context, bot string, d Decision) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	switch {
@@ -539,6 +539,9 @@ func (f *FakeAskForms) OpenRefuse(_ context.Context, bot string, d Decision) err
 		return ErrTokenInvalid
 	case d.Trigger == "":
 		return fmt.Errorf("%w: no trigger", ErrBadInput)
+	}
+	if _, limited := ctx.Deadline(); !limited {
+		return fmt.Errorf("%w: Slack waits for 3 seconds, and this call has no limit", ErrBadInput)
 	}
 	f.refusing = append(f.refusing, d)
 	return nil
