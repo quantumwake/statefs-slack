@@ -164,17 +164,34 @@ func (s *State) apply(e JournalEntry) {
 	}
 }
 
-// applyWindow reads from a decision that its message still has the button
-// Revoke. A window that ended long ago was shown by the process before this
-// one.
+// applyWindow reads from a decision that its message can still have the
+// button Revoke: until the approval ends, or because Slack did not take the
+// revocation. A window that ended long ago was shown by the process before
+// this one.
 func (s *State) applyWindow(e JournalEntry) {
 	r := Reshow{Channel: e.Channel, TS: e.TS, Question: e.EventID}
-	if e.Dir == DecisionApproved && e.Position > 0 {
-		if end := time.UnixMilli(e.Position); s.clock.Now().Sub(end) < maxActionWindow() {
-			r.At = end
+	if end := time.UnixMilli(e.Position); e.Position > 0 && s.clock.Now().Sub(end) < maxActionWindow() {
+		r.At = end
+		if e.Dir == DecisionRevoked {
+			r.At = s.clock.Now()
 		}
 	}
 	s.setReshow(r)
+}
+
+// reshowDecided makes the messages of a question in a channel be shown again,
+// because the conversation holds a decision that they may not show: it was
+// made on a message in another channel (at), or the process that made it
+// stopped before it changed the message (known is false).
+func (s *State) reshowDecided(channel, question, at string, known bool) {
+	s.mu.Lock()
+	pairs := []Pair{s.byEvent[question], s.later[question]}
+	s.mu.Unlock()
+	for _, p := range pairs {
+		if p.Channel == channel && p.Dir == DirOut && (!known || p.TS != at) {
+			s.setReshow(Reshow{Channel: channel, TS: p.TS, Question: question, At: s.clock.Now()})
+		}
+	}
 }
 
 func linkKey(conversation, channel string) string { return conversation + "\x00" + channel }

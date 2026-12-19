@@ -285,7 +285,7 @@ func TestTheReasonOfARefusal(t *testing.T) {
 	d.Decided, d.Reason = core.DecisionRefused, "Not <!channel> today: <https://a.b|click>"
 	r.decide(t, d)
 	got := r.answerRows()
-	if len(got) != 1 || slackInfo(got[0])["reason"] != d.Reason || got[0].Text != "Refused in Slack by dana. Reason: "+d.Reason {
+	if len(got) != 1 || slackInfo(got[0])["reason"] != d.Reason || got[0].Text != "Refused in Slack by dana. Reason from dana: "+d.Reason {
 		t.Fatalf("%+v", got)
 	}
 	if m := r.last(t); !strings.HasPrefix(m.Decision, "Refused by <@U1> (dana): Not ") || strings.Contains(m.Decision, "<!channel>") || strings.Contains(m.Decision, "<https") {
@@ -299,4 +299,96 @@ func TestTheReasonOfARefusal(t *testing.T) {
 	if slackInfo(r.answerRows()[0])["reason"] != nil {
 		t.Fatal("an approval has a reason")
 	}
+}
+
+// The answer is stored, its reply is lost, and the process stops. The next
+// one finds the decision in the conversation, and the message shows it.
+func TestADecisionThatNoMessageShowsIsShownAfterARestart(t *testing.T) {
+	down := errors.New("down")
+	r := newApproveRig(t)
+	r.set(t, core.PermInstruct, core.TalkAll, t0)
+	r.set(t, core.PermMerge, core.TalkAll, t0)
+	d := r.askKind(t, "post.ask_merge", actionContent(core.PermMerge))
+	r.conv.LoseReply(down)
+	if err := r.in.Decide(bg, d); !errors.Is(err, down) {
+		t.Fatalf("Decide = %v", err)
+	}
+	if len(r.answerRows()) != 1 || len(r.slack.Updates()) != 0 {
+		t.Fatal("the reply was not lost")
+	}
+	r.reload(t)
+	if _, err := r.out.Pump(bg, r.link); err != nil {
+		t.Fatal(err)
+	}
+	r.endWindows(t)
+	if m := r.last(t); m.Revoke != question1 || m.Decision != "Approved by <@U1> (dana)" {
+		t.Fatalf("%+v", m)
+	}
+}
+
+// Slack did not take a revocation, and the process stopped.
+func TestARevocationThatNoMessageShowsIsShownAfterARestart(t *testing.T) {
+	r, d := approved(t, core.PermMerge)
+	r.slack.Fail("Update", errors.New("down"))
+	r.decide(t, d)
+	r.reload(t)
+	r.endWindows(t)
+	if m := r.last(t); m.Revoke != "" || !strings.Contains(m.Decision, "Revoked by") {
+		t.Fatalf("%+v", m)
+	}
+}
+
+// One conversation in two channels: each message shows the decision, whatever
+// the channel of the click, and the approval can be revoked in both.
+func TestTheMessagesOfAllChannelsShowTheDecision(t *testing.T) {
+	r := newApproveRig(t)
+	r.set(t, core.PermInstruct, core.TalkAll, t0)
+	r.set(t, core.PermMerge, core.TalkAll, t0)
+	second := core.Link{Conversation: r.link.Conversation, ConversationID: r.link.ConversationID, Channel: "C2"}
+	r.slack.AddChannel(core.Channel{ID: "C2", Name: "two", Member: true})
+	r.in.Attach(second)
+	pump := func() {
+		t.Helper()
+		if _, err := r.out.Pump(bg, second); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.in.EndWindows(bg, second); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pump()
+	d := r.askKind(t, "post.ask_merge", actionContent(core.PermMerge))
+	pump()
+	other := r.slack.Messages("C2")
+	r.decide(t, d)
+	pump()
+	if m := r.last(t); m.TS != other[len(other)-1].TS || m.Channel != "C2" || m.Revoke != question1 || m.Buttons != "" {
+		t.Fatalf("after the approval: %+v", m)
+	}
+	d.ID, d.Decided, d.At = "revoke", core.DecisionRevoked, r.clock.Now()
+	r.decide(t, d)
+	pump()
+	if m := r.last(t); m.Channel != "C2" || m.Revoke != "" || !strings.Contains(m.Decision, "Revoked by") {
+		t.Fatalf("after the revocation: %+v", m)
+	}
+}
+
+// The link does not run. A click on Approve is given up after 10 minutes, and
+// one on Revoke is kept while an approval can last.
+func TestARevocationWaitsForItsLink(t *testing.T) {
+	r, d := approved(t, core.PermMerge)
+	r.in.Detach("C1")
+	r.clock.Advance(50 * time.Minute)
+	if err := r.in.Decide(bg, d); !errors.Is(err, core.ErrNotRunning) {
+		t.Fatalf("Decide = %v", err)
+	}
+	r.in.Attach(r.link)
+	r.decide(t, d)
+	if len(r.answerRows()) != 2 {
+		t.Fatal("not revoked")
+	}
+	r.in.Detach("C1")
+	r.clock.Advance(time.Hour)
+	r.decide(t, d)
+	r.said(t, "Click again")
 }

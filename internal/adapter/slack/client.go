@@ -391,7 +391,7 @@ func messageBody(m core.OutMessage) map[string]any {
 			})
 		}
 		section := func(text string) map[string]any {
-			return map[string]any{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": text}}
+			return map[string]any{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": text, "verbatim": true}}
 		}
 		// What statefs says about the action comes before the words of the
 		// agent, so that they cannot push it down.

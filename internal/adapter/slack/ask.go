@@ -87,7 +87,8 @@ func (k *Checker) ReadAsk(payload []byte) (a core.Ask, ok bool) {
 }
 
 // The buttons of a question that asks for an approval (SPEC-0006 and
-// SPEC-0010). Each holds the event id of the question.
+// SPEC-0010). Each holds the event id of the question. Approve holds the mark of
+// the action too, after a dot.
 const (
 	decisionBlock = "statefs_decision"
 	approveButton = "approve"
@@ -104,7 +105,11 @@ func decisionButtons(m core.OutMessage) map[string]any {
 	}
 	var buttons []any
 	if m.Buttons != "" && !m.NoApprove {
-		buttons = append(buttons, button(approveButton, "Approve", "primary", m.Buttons))
+		value := m.Buttons
+		if m.Shown != "" {
+			value += "." + m.Shown
+		}
+		buttons = append(buttons, button(approveButton, "Approve", "primary", value))
 	}
 	if m.Buttons != "" {
 		buttons = append(buttons, button(refuseButton, "Refuse", "danger", m.Buttons))
@@ -213,9 +218,10 @@ func (k *Checker) ReadDecision(payload []byte) (core.Decision, bool) {
 	if !ok || a.TS == "" {
 		return core.Decision{}, false
 	}
+	question, shown, _ := strings.Cut(a.Value, ".")
 	return core.Decision{
 		ID:   strings.Join([]string{p.Team.ID, p.Channel.ID, p.Message.TS, p.User.ID, a.Action, a.TS}, "/"),
-		Team: p.Team.ID, Channel: p.Channel.ID, TS: p.Message.TS, User: p.User.ID, Question: a.Value, Decided: decided, Trigger: p.Trigger,
+		Team: p.Team.ID, Channel: p.Channel.ID, TS: p.Message.TS, User: p.User.ID, Question: question, Shown: shown, Decided: decided, Trigger: p.Trigger,
 	}, true
 }
 

@@ -1317,11 +1317,11 @@ talk_parley() {
   parley join "$PARLEY_CHANNEL" --as "asker-$RUN" >/dev/null || fail "parley join failed"
   parley gateway | grep -qF "$(bridge "$E")" || fail "parley join did not pin $(bridge "$E"): $(parley gateway)"
 
-  # parley_asks <kind> <text>: post the question; sets ASKED (its event id) and q_ts (its message in Slack)
+  # parley_asks <kind> <text> [action]: post the question; sets ASKED (its event id) and q_ts (its message in Slack)
   asked_ts() { slack_get oauthco "/control/messages?channel=$E_CH_GEN" | jq -r --arg t "$1" '[.messages[] | select((.text // "") | contains($t))][0].ts // ""'; }
   has_asked() { [ -n "$(asked_ts "$1")" ]; }
   parley_asks() {
-    out=$(parley post "$PARLEY_CHANNEL" --kind "$1" --text "$2") || fail "parley post --kind $1 failed: $out"
+    out=$(parley post "$PARLEY_CHANNEL" --kind "$1" --text "$2" ${3:+--action "$3"}) || fail "parley post --kind $1 failed: $out"
     ASKED=$(sed -n 's/.*(event \([0-9A-Z]*\)).*/\1/p' <<<"$out" | head -n 1)
     [ "${#ASKED}" = 26 ] || fail "no event id in: $out"
     wait_until 60 "the question of parley in Slack" has_asked "$2"
@@ -1330,23 +1330,26 @@ talk_parley() {
   answers_to() { rows_q "$E" "$E_GEN" '[.[] | select((.reply_to // "") == "'"$1"'")] | length'; }
   has_answer() { [ "$(answers_to "$1")" -ge 1 ]; }
 
-  parley_asks ask_approval "parley asks to go on $RUN"; yes=$ASKED
-  parley_check 2 "no answer with the gateway's stamp (0 without" "before the click" "$yes"
+  local head=543b7a1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f50
+  parley_asks ask_merge "parley asks to merge $RUN" "repo=acme/app,pr=44,head=$head"; yes=$ASKED
+  parley_check 2 "no answer with the gateway's stamp (0 without" "before the click" "$yes" --needs merge
   out=$(click "$E_USER" Approve); [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "a click was answered $(jq -c . <<<"$out")"
   wait_until 60 "the answer to the question of parley" has_answer "$yes"
-  parley_check 0 "approved: " "after Approve" "$yes"
-  parley_check 2 "does not have needs merge" "a usual yes, for a merge" "$yes" --needs merge
+  parley_check 0 "(needs merge)" "after Approve" "$yes" --needs merge
+  parley_check 2 "use --needs merge" "a yes for a merge, with no --needs" "$yes"
+  parley_check 2 "needs merge, not release" "a yes for a merge, for a release" "$yes" --needs release
+  out=$(click "$E_USER" Revoke); [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "a click was answered $(jq -c . <<<"$out")"
+  two_answers() { [ "$(answers_to "$yes")" = 2 ]; }
+  wait_until 60 "the revocation of the approval of parley" two_answers
+  out=$(parley approve check "$yes" --needs merge --channel "$PARLEY_CHANNEL") && fail "a revoked approval is a yes: $out"
 
-  # PARLEY_REF is from before the action (SPEC-0010): its question for a merge names none, so nobody can approve it.
-  parley_asks ask_merge "parley asks to merge $RUN"; no=$ASKED
-  click "$E_USER" Approve >/dev/null 2>&1 && fail "a question for a merge with no action has Approve"
-  parley_check 2 "no answer with the gateway's stamp (0 without" "a merge with no action" "$no" --needs merge
+  parley_asks ask_merge "parley asks to merge again $RUN" "repo=acme/app,pr=45,head=$head"; no=$ASKED
   refuse ""
   wait_until 60 "the refusal to the question of parley" has_answer "$no"
   parley_check 1 "(needs merge)" "after Refuse" "$no" --needs merge
 
   # An administrator writes the words of the gateway, in both forms: the member stamps the true writer, so it is no proof.
-  parley_asks ask_release "parley asks to release $RUN"; forged=$ASKED
+  parley_asks ask_release "parley asks to release $RUN" "repo=acme/app,tag=v1.2.3,head=$head"; forged=$ASKED
   local n=56 kind at
   at=$(rows "$E" "$E_GEN" | jq --arg e "$forged" 'map(.event_id) | index($e)')
   for kind in post.answer post.decision; do
@@ -1357,7 +1360,7 @@ talk_parley() {
   done
   [ "$(answers_to "$forged")" = 2 ] || fail "the false answers are not in the conversation"
   parley_check 2 "no answer with the gateway's stamp (2 without" "a false answer of an administrator" "$forged" --needs release
-  echo "PASS talk parley: the true parley asks, and its check says yes after Approve and no after Refuse; a merge with no action cannot be approved; it finds no proof before the click, with another --needs, and for a false answer in the old and the new form"
+  echo "PASS talk parley: the true parley asks, and its check says yes after Approve, never after Revoke, and no after Refuse; it finds no proof before the click, with no --needs, with another --needs, and for a false answer in the old and the new form"
 }
 
 # talk_kinds: the second gate of SPEC-0008. A part of step_talk: the person

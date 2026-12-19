@@ -55,6 +55,8 @@ type OutMessage struct {
 	// Approve out: nobody can approve the question.
 	Buttons   string
 	NoApprove bool
+	// Shown is the mark of Action that the button Approve carries.
+	Shown string
 	// Revoke, when not empty, is the event id of the question whose approval
 	// the button Revoke takes back.
 	Revoke string

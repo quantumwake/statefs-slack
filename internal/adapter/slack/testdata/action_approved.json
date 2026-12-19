@@ -12,7 +12,8 @@
     {
       "text": {
         "text": "*Merge:* <https://github.com/quantumwake/statefs/pull/31|quantumwake/statefs #31> · commit `543b7a1c0d`",
-        "type": "mrkdwn"
+        "type": "mrkdwn",
+        "verbatim": true
       },
       "type": "section"
     },
@@ -23,7 +24,8 @@
     {
       "text": {
         "text": "Approved by <@U1> (dana)",
-        "type": "mrkdwn"
+        "type": "mrkdwn",
+        "verbatim": true
       },
       "type": "section"
     },

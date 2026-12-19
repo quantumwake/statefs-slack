@@ -12,7 +12,8 @@
     {
       "text": {
         "text": "*Delete:* `namespace orders`",
-        "type": "mrkdwn"
+        "type": "mrkdwn",
+        "verbatim": true
       },
       "type": "section"
     },
@@ -31,7 +32,7 @@
             "type": "plain_text"
           },
           "type": "button",
-          "value": "01J6AAAAAAAAAAAAAAAAAAAA30"
+          "value": "01J6AAAAAAAAAAAAAAAAAAAA30.7812fc334ae40cc8"
         },
         {
           "action_id": "refuse",

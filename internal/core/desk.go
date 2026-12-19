@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 )
 
 // PeopleDesk is what a person does to connect their Slack user to statefs,
@@ -340,7 +341,9 @@ func (d *PeopleDesk) SendAsk(ctx context.Context, payload []byte) (field, why st
 // sendRefusal gives a refusal with its reason to the worker, which decides if
 // it counts. The field of the reason has the name of the text of SendAsk.
 func (d *PeopleDesk) sendRefusal(ctx context.Context, c Decision) (field, why string, err error) {
-	c.Reason = strings.TrimSpace(c.Reason)
+	// One line of plain characters: a reason must not look like a line of
+	// statefs, in Slack or for the agent.
+	c.Reason = strings.Join(strings.FieldsFunc(c.Reason, func(r rune) bool { return unicode.IsSpace(r) || !unicode.IsGraphic(r) }), " ")
 	if LooksSecret(c.Reason) {
 		return AskFieldText, "This looks like it holds a password or a key. Take it out.", nil
 	}
@@ -375,6 +378,9 @@ func (d *PeopleDesk) Click(ctx context.Context, payload []byte) (handled bool, e
 	if err != nil {
 		return true, err
 	}
+	// Slack takes the trigger, and waits for the answer, for 3 seconds.
+	ctx, cancel := context.WithTimeout(ctx, 2500*time.Millisecond)
+	defer cancel()
 	if err := d.forms.OpenRefuse(ctx, token, c); err != nil {
 		return true, fmt.Errorf("open the form of Refuse: %w", err)
 	}

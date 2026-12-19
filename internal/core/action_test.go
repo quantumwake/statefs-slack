@@ -2,6 +2,7 @@ package core_test
 
 import (
 	"encoding/json"
+	"errors"
 	"maps"
 	"strings"
 	"testing"
@@ -50,6 +51,11 @@ func TestTheActionThatSlackShows(t *testing.T) {
 			}
 		}
 	}
+	dot := actionOf(core.PermRelease)
+	dot["repo"] = "quantumwake/.github"
+	if _, why := core.ActionOf(core.Post{Content: map[string]any{"action": dot}}, core.PermRelease); why != "" {
+		t.Errorf("a repo that begins with a dot: %s", why)
+	}
 	// the target is the words of the agent: it stays plain text
 	q := core.Post{EventID: question1, Kind: "post.ask_delete", Role: "assistant", Text: "May I?", Session: sessP,
 		Content: map[string]any{"action": map[string]any{"kind": "delete", "target": "<https://a.b|ok> <!channel>"}}}
@@ -74,36 +80,42 @@ func TestAQuestionWithNoActionCannotBeApproved(t *testing.T) {
 		content map[string]any
 		says    string
 	}{
-		"no content":               {core.PermMerge, nil, none},
-		"no action":                {core.PermMerge, map[string]any{"text": "x"}, none},
-		"null":                     {core.PermMerge, map[string]any{"action": nil}, none},
-		"empty text":               {core.PermMerge, map[string]any{"action": ""}, none},
-		"empty object":             {core.PermMerge, map[string]any{"action": map[string]any{}}, none},
-		"a list":                   {core.PermMerge, map[string]any{"action": []any{"merge"}}, bad},
-		"text that is no JSON":     {core.PermMerge, map[string]any{"action": "merge #31"}, bad},
-		"text of a list":           {core.PermMerge, map[string]any{"action": `["merge"]`}, bad},
-		"another kind":             {core.PermMerge, actionContent(core.PermDelete), bad},
-		"kind in capitals":         {core.PermMerge, with(core.PermMerge, set("kind", "Merge")), bad},
-		"no kind":                  {core.PermMerge, with(core.PermMerge, drop("kind")), bad},
-		"merge, no repo":           {core.PermMerge, with(core.PermMerge, drop("repo")), bad},
-		"merge, no pr":             {core.PermMerge, with(core.PermMerge, drop("pr")), bad},
-		"merge, no head":           {core.PermMerge, with(core.PermMerge, drop("head")), bad},
-		"merge, a short head":      {core.PermMerge, with(core.PermMerge, set("head", "543b7a1")), bad},
-		"merge, pr is text":        {core.PermMerge, with(core.PermMerge, set("pr", "31")), bad},
-		"merge, pr is a fraction":  {core.PermMerge, with(core.PermMerge, set("pr", 31.5)), bad},
-		"merge, pr is negative":    {core.PermMerge, with(core.PermMerge, set("pr", float64(-31))), bad},
-		"repo with markup":         {core.PermMerge, with(core.PermMerge, set("repo", "a/b|c>")), bad},
-		"repo is a list":           {core.PermMerge, with(core.PermMerge, set("repo", []any{"a/b"})), bad},
-		"a key that is not known":  {core.PermMerge, with(core.PermMerge, set("force", true)), bad},
-		"release, no tag":          {core.PermRelease, with(core.PermRelease, drop("tag")), bad},
-		"release, no head":         {core.PermRelease, with(core.PermRelease, drop("head")), bad},
-		"release, no repo":         {core.PermRelease, with(core.PermRelease, drop("repo")), bad},
-		"release, tag with spaces": {core.PermRelease, with(core.PermRelease, set("tag", "v1 --force")), bad},
-		"delete, no target":        {core.PermDelete, with(core.PermDelete, drop("target")), bad},
-		"delete, two lines":        {core.PermDelete, with(core.PermDelete, set("target", "a\nb")), bad},
-		"delete, a backtick":       {core.PermDelete, with(core.PermDelete, set("target", "a` b")), bad},
-		"delete, hidden character": {core.PermDelete, with(core.PermDelete, set("target", "a\u202eb")), bad},
-		"delete, too long":         {core.PermDelete, with(core.PermDelete, set("target", strings.Repeat("x", 201))), bad},
+		"no content":                 {core.PermMerge, nil, none},
+		"no action":                  {core.PermMerge, map[string]any{"text": "x"}, none},
+		"null":                       {core.PermMerge, map[string]any{"action": nil}, none},
+		"empty text":                 {core.PermMerge, map[string]any{"action": ""}, none},
+		"empty object":               {core.PermMerge, map[string]any{"action": map[string]any{}}, none},
+		"a list":                     {core.PermMerge, map[string]any{"action": []any{"merge"}}, bad},
+		"text that is no JSON":       {core.PermMerge, map[string]any{"action": "merge #31"}, bad},
+		"text of a list":             {core.PermMerge, map[string]any{"action": `["merge"]`}, bad},
+		"another kind":               {core.PermMerge, actionContent(core.PermDelete), bad},
+		"kind in capitals":           {core.PermMerge, with(core.PermMerge, set("kind", "Merge")), bad},
+		"no kind":                    {core.PermMerge, with(core.PermMerge, drop("kind")), bad},
+		"merge, no repo":             {core.PermMerge, with(core.PermMerge, drop("repo")), bad},
+		"merge, no pr":               {core.PermMerge, with(core.PermMerge, drop("pr")), bad},
+		"merge, no head":             {core.PermMerge, with(core.PermMerge, drop("head")), bad},
+		"merge, a short head":        {core.PermMerge, with(core.PermMerge, set("head", "543b7a1")), bad},
+		"merge, pr is text":          {core.PermMerge, with(core.PermMerge, set("pr", "31")), bad},
+		"merge, pr is a fraction":    {core.PermMerge, with(core.PermMerge, set("pr", 31.5)), bad},
+		"merge, pr is negative":      {core.PermMerge, with(core.PermMerge, set("pr", float64(-31))), bad},
+		"repo with markup":           {core.PermMerge, with(core.PermMerge, set("repo", "a/b|c>")), bad},
+		"repo is a list":             {core.PermMerge, with(core.PermMerge, set("repo", []any{"a/b"})), bad},
+		"a key that is not known":    {core.PermMerge, with(core.PermMerge, set("force", true)), bad},
+		"repo is the folder above":   {core.PermMerge, with(core.PermMerge, set("repo", "a/..")), bad},
+		"release, no tag":            {core.PermRelease, with(core.PermRelease, drop("tag")), bad},
+		"release, no head":           {core.PermRelease, with(core.PermRelease, drop("head")), bad},
+		"release, no repo":           {core.PermRelease, with(core.PermRelease, drop("repo")), bad},
+		"release, tag with spaces":   {core.PermRelease, with(core.PermRelease, set("tag", "v1 --force")), bad},
+		"delete, no target":          {core.PermDelete, with(core.PermDelete, drop("target")), bad},
+		"delete, two lines":          {core.PermDelete, with(core.PermDelete, set("target", "a\nb")), bad},
+		"delete, a backtick":         {core.PermDelete, with(core.PermDelete, set("target", "a` b")), bad},
+		"delete, hidden character":   {core.PermDelete, with(core.PermDelete, set("target", "a\u202eb")), bad},
+		"delete, another alphabet":   {core.PermDelete, with(core.PermDelete, set("target", "namespace \u043erders")), bad},
+		"delete, a space at the end": {core.PermDelete, with(core.PermDelete, set("target", "orders ")), bad},
+		"delete, with a pr":          {core.PermDelete, with(core.PermDelete, set("pr", float64(31))), bad},
+		"merge, with a tag":          {core.PermMerge, with(core.PermMerge, set("tag", "v1")), bad},
+		"merge, head is null":        {core.PermMerge, with(core.PermMerge, set("head", nil)), bad},
+		"delete, too long":           {core.PermDelete, with(core.PermDelete, set("target", strings.Repeat("x", 201))), bad},
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newApproveRig(t)
@@ -192,5 +204,32 @@ func TestCheckBridgePostDecision(t *testing.T) {
 		if err := core.CheckBridgePost(p); (err == nil) != c.ok {
 			t.Errorf("%s: %v", name, err)
 		}
+	}
+}
+
+// A message from before this version has Approve and does not show the action.
+// A click on it does not count, and the message then shows the action.
+func TestAnApprovalNeedsAMessageThatShowsTheAction(t *testing.T) {
+	r := newApproveRig(t)
+	r.set(t, core.PermInstruct, core.TalkAll, t0)
+	r.set(t, core.PermMerge, core.TalkAll, t0)
+	d := r.askKind(t, "post.ask_merge", actionContent(core.PermMerge))
+	if d.Shown == "" {
+		t.Fatal("the button has no mark")
+	}
+	old := d
+	old.Shown = ""
+	r.decide(t, old)
+	r.said(t, "It shows it now")
+	if m := r.last(t); len(r.answerRows()) != 0 || m.Action == "" || m.Buttons != question1 || m.Shown != d.Shown {
+		t.Fatalf("%d answers, %+v", len(r.answerRows()), m)
+	}
+	r.slack.Fail("Update", errors.New("down"))
+	r.decide(t, old)
+	r.said(t, "Ask the agent to ask again")
+	// a refusal needs no mark, and the new message can be approved
+	r.decide(t, d)
+	if len(r.answerRows()) != 1 {
+		t.Fatal("not approved")
 	}
 }

@@ -12,7 +12,8 @@
     {
       "text": {
         "text": "*Merge:* <https://github.com/quantumwake/statefs/pull/31|quantumwake/statefs #31> · commit `543b7a1c0d`",
-        "type": "mrkdwn"
+        "type": "mrkdwn",
+        "verbatim": true
       },
       "type": "section"
     },
@@ -31,7 +32,7 @@
             "type": "plain_text"
           },
           "type": "button",
-          "value": "01J6AAAAAAAAAAAAAAAAAAAA30"
+          "value": "01J6AAAAAAAAAAAAAAAAAAAA30.b39efaa9038148c0"
         },
         {
           "action_id": "refuse",

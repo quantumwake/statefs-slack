@@ -12,7 +12,8 @@
     {
       "text": {
         "text": "*Release:* tag `v0.7.3` · <https://github.com/quantumwake/statefs|quantumwake/statefs> · commit `543b7a1c0d`",
-        "type": "mrkdwn"
+        "type": "mrkdwn",
+        "verbatim": true
       },
       "type": "section"
     },
@@ -31,7 +32,7 @@
             "type": "plain_text"
           },
           "type": "button",
-          "value": "01J6AAAAAAAAAAAAAAAAAAAA30"
+          "value": "01J6AAAAAAAAAAAAAAAAAAAA30.327952cbf1e37690"
         },
         {
           "action_id": "refuse",

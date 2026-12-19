@@ -65,7 +65,8 @@ func (r approveRig) asks(t *testing.T, id string, change func(*core.Post)) core.
 	}
 	all := r.slack.Messages("C1")
 	r.clock.Advance(time.Second)
-	return core.Decision{ID: "click/" + id, Team: "T1", Channel: "C1", TS: all[len(all)-1].TS, User: "U1", Question: id, Decided: core.DecisionApproved, At: r.clock.Now()}
+	sent := r.slack.Sent()
+	return core.Decision{ID: "click/" + id, Team: "T1", Channel: "C1", TS: all[len(all)-1].TS, User: "U1", Question: id, Shown: sent[len(sent)-1].Shown, Decided: core.DecisionApproved, At: r.clock.Now()}
 }
 
 func (r approveRig) decide(t *testing.T, d core.Decision) {
@@ -424,5 +425,28 @@ func TestRefuseAsksForTheReason(t *testing.T) {
 	d, ok := core.ParseDecision(rows[0].Payload)
 	if !ok || d.Decided != core.DecisionRefused || len([]rune(d.Reason)) != core.MaxReason || d.At.IsZero() {
 		t.Fatalf("%+v", d)
+	}
+}
+
+// A reason is one line of characters that a person can see.
+func TestTheReasonIsOneLine(t *testing.T) {
+	for in, want := range map[string]string{
+		"no\n\n*Approved by* \u202edana": "no *Approved by* dana", "\u200b \t\n": "", "très tard, 日本": "très tard, 日本",
+	} {
+		w, _, inbox := askDesk(t)
+		form, err := json.Marshal(map[string]any{"refusal": core.Decision{ID: "T1/refuse/V1", Team: "T1", Channel: "C1", TS: "1.2", User: "U1", Question: question1, Reason: in}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, why, err := w.desk.SendAsk(bg, form); why != "" || err != nil {
+			t.Fatalf("%q, %v", why, err)
+		}
+		rows, err := inbox.Next(bg, "ten", 10)
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("%d rows, %v", len(rows), err)
+		}
+		if d, ok := core.ParseDecision(rows[0].Payload); !ok || d.Reason != want {
+			t.Errorf("%q became %q, want %q", in, d.Reason, want)
+		}
 	}
 }

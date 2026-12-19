@@ -170,6 +170,7 @@ func (o *Outbound) one(ctx, keep context.Context, l Link, p Post) (bool, error) 
 	first := o.cfg.State.NoteFirst(l.Conversation, p.EventID, p.Position) == p.Position
 	if own && postInfo(p, "decision") != "" {
 		// Also when the journal lost it: a question has one answer.
+		o.cfg.State.reshowDecided(l.Channel, p.ReplyTo, postInfo(p, "ts"), o.cfg.State.Decided(l.ConversationID, p.ReplyTo))
 		o.cfg.State.SetDecided(l.ConversationID, p.ReplyTo)
 	}
 	if own || !o.wants(l, p.Kind) {

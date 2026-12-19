@@ -1,6 +1,8 @@
 package core
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"maps"
 	"regexp"
@@ -8,8 +10,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 )
 
 // This file is the action of a question (SPEC-0010): an agent that asks for a
@@ -35,14 +35,14 @@ type Action struct {
 }
 
 var (
-	reRepo = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}/[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}$`)
+	reRepo = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_.-]{0,99}/\.?[A-Za-z0-9_-][A-Za-z0-9_.-]{0,98}$`)
 	reHead = regexp.MustCompile(`^([0-9a-f]{40}|[0-9a-f]{64})$`)
 	reTag  = regexp.MustCompile(`^[A-Za-z0-9_][A-Za-z0-9_./+-]{0,99}$`)
+	// A target is at most 200 characters of plain ASCII, so a person reads
+	// exactly what is stored: no letter that looks like another one, and no
+	// hidden character. A backtick would end the code style of Slack.
+	reTarget = regexp.MustCompile("^[!-_a-~]([ -_a-~]{0,198}[!-_a-~])?$")
 )
-
-// maxTarget bounds the target of an action, in characters: the person reads
-// all of it.
-const maxTarget = 200
 
 // Why an action cannot be approved, for people.
 const (
@@ -75,69 +75,62 @@ func ActionOf(p Post, needs string) (a Action, why string) {
 	if len(stored) == 0 {
 		return Action{}, noActionNamed
 	}
-	a, ok = readAction(stored)
-	if !ok || a.Kind != needs || !a.complete() {
+	if a, ok = readAction(stored, needs); !ok {
 		return Action{}, badAction
 	}
 	return a, ""
 }
 
-// readAction reads the fields. ok is false for a key or a value that is not
-// known.
-func readAction(stored map[string]any) (a Action, ok bool) {
-	a.stored = maps.Clone(stored)
-	words := map[string]*string{"kind": &a.Kind, "repo": &a.Repo, "head": &a.Head, "tag": &a.Tag, "target": &a.Target}
-	for k, v := range stored {
-		if k == "pr" {
-			if a.PR, ok = wholeNumber(v); !ok {
-				return Action{}, false
-			}
-			continue
-		}
-		field, known := words[k]
-		s, isText := v.(string)
-		if !known || (!isText && v != nil) {
+// actionFields are the fields of each kind of action, beside kind. The value
+// tells if the kind needs the field.
+var actionFields = map[string]map[string]bool{
+	PermMerge:   {"repo": true, "pr": true, "head": true},
+	PermRelease: {"repo": true, "tag": true, "head": true},
+	PermDelete:  {"target": true, "repo": false},
+}
+
+// readAction reads an action of one kind. ok is false unless it has each
+// field that the kind needs, and no other field, each in its right form.
+func readAction(stored map[string]any, kind string) (a Action, ok bool) {
+	a = Action{Kind: kind, stored: maps.Clone(stored)}
+	fields := actionFields[kind]
+	for name, needed := range fields {
+		if _, has := stored[name]; needed && !has {
 			return Action{}, false
 		}
-		*field = s
 	}
-	fits := func(s string, re *regexp.Regexp) bool { return s == "" || re.MatchString(s) }
-	return a, fits(a.Repo, reRepo) && fits(a.Head, reHead) && fits(a.Tag, reTag) && plainTarget(a.Target) && a.PR >= 0
+	for name, v := range stored {
+		text, _ := v.(string)
+		switch _, known := fields[name]; {
+		case name == "kind":
+			ok = text == kind
+		case !known:
+			ok = false
+		case name == "pr":
+			a.PR, ok = wholeNumber(v)
+		case name == "repo":
+			a.Repo, ok = text, reRepo.MatchString(text)
+		case name == "head":
+			a.Head, ok = text, reHead.MatchString(text)
+		case name == "tag":
+			a.Tag, ok = text, reTag.MatchString(text)
+		case name == "target":
+			a.Target, ok = text, reTarget.MatchString(text)
+		}
+		if !ok {
+			return Action{}, false
+		}
+	}
+	return a, stored["kind"] == kind
 }
 
-// complete tells if the action names all that its kind needs.
-func (a Action) complete() bool {
-	switch a.Kind {
-	case PermMerge:
-		return a.Repo != "" && a.PR > 0 && a.Head != ""
-	case PermRelease:
-		return a.Repo != "" && a.Tag != "" && a.Head != ""
-	case PermDelete:
-		return a.Target != ""
-	}
-	return false
-}
-
-// plainTarget tells if a person reads all of a target as it is: no control
-// or invisible character, no backtick (it ends the code style), and not long.
-func plainTarget(s string) bool {
-	if !utf8.ValidString(s) || utf8.RuneCountInString(s) > maxTarget || s != strings.TrimSpace(s) {
-		return false
-	}
-	return !strings.ContainsFunc(s, func(r rune) bool { return r == '`' || !unicode.IsPrint(r) })
-}
-
-// wholeNumber reads a whole number of a content (JSON gives a float64).
+// wholeNumber reads a whole number above 0 of a content.
 func wholeNumber(v any) (int64, bool) {
 	switch n := v.(type) {
-	case nil:
-		return 0, true
-	case int:
-		return int64(n), true
 	case int64:
-		return n, true
+		return n, n > 0
 	case float64:
-		return int64(n), n == float64(int64(n))
+		return int64(n), n > 0 && n == float64(int64(n))
 	}
 	return 0, false
 }
@@ -183,6 +176,17 @@ func actionLine(p Post) (line string, approvable bool) {
 		return "*" + why + ".* Nobody can approve this question. Ask the agent to ask again, and to name the action.", false
 	}
 	return a.line(), true
+}
+
+// shownMark is a short mark of what Slack shows about an action. The button
+// Approve carries it, so the gateway knows what the message of a click showed.
+// A message of a version that showed no action has no mark.
+func shownMark(line string) string {
+	if line == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(line))
+	return hex.EncodeToString(sum[:8])
 }
 
 // ActionWindow is how long an approval for this needs lasts, and so how long

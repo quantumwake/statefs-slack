@@ -11,8 +11,9 @@ import (
 // Revoke, which takes the approval back while its window is open, and the
 // message in Slack, which shows what the conversation holds.
 
-// revokeID is the event id of the revocation of an approval: there is one for
-// a question, so a repeat append is a duplicate.
+// revokeID is the event id of the revocation of an approval. A retry writes
+// the same id. It proves nothing: an agent can compute it. The writer stamp
+// is the proof.
 func revokeID(q Post) string { return eventID(q.TSMs, "revoked/"+q.EventID) }
 
 // answersTo reads the decisions that the bridge stored for a question: the
@@ -63,6 +64,14 @@ func (i *Inbound) revoke(ctx context.Context, l Link, d Decision, refuse func(st
 	if err != nil {
 		return err
 	}
+	// Before the read of the conversation, which can be long.
+	member, why, err := i.cfg.Address.MayDecide(ctx, l, d.User, d.At, PermApprove)
+	if err != nil {
+		return err
+	}
+	if why != "" {
+		return refuse(why)
+	}
 	answer, revoked, err := i.answersTo(ctx, l, q)
 	if err != nil {
 		return err
@@ -81,13 +90,6 @@ func (i *Inbound) revoke(ctx context.Context, l Link, d Decision, refuse func(st
 		i.show(ctx, l, d.TS, q, *answer, nil)
 		return refuse("This approval has ended, so there is nothing to revoke.")
 	}
-	member, why, err := i.cfg.Address.MayDecide(ctx, l, d.User, d.At, PermApprove)
-	if err != nil {
-		return err
-	}
-	if why != "" {
-		return refuse(why)
-	}
 	handle, err := i.handle(ctx, d.User, true)
 	if err != nil {
 		return err
@@ -102,7 +104,7 @@ func (i *Inbound) revoke(ctx context.Context, l Link, d Decision, refuse func(st
 	}
 	i.cfg.Observe.tell(l, ObsDecided)
 	// The row waits in memory when the journal does not take it now.
-	_ = i.record(ctx, l, JournalEntry{Type: EntryDecision, Conversation: l.Conversation, ConversationID: l.ConversationID, Channel: l.Channel, EventID: d.Question, TS: d.TS, Dir: DecisionRevoked})
+	_ = i.record(ctx, l, JournalEntry{Type: EntryDecision, Conversation: l.Conversation, ConversationID: l.ConversationID, Channel: l.Channel, EventID: d.Question, TS: d.TS, Dir: DecisionRevoked, Position: unixMilli(windowEnd(q, *answer))})
 	i.show(ctx, l, d.TS, q, *answer, &stored)
 	return nil
 }

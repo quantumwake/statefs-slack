@@ -65,6 +65,8 @@ type Decision struct {
 	Question string `json:"question"`
 	// Decided is DecisionApproved, DecisionRefused or DecisionRevoked.
 	Decided string `json:"decided"`
+	// Shown is the mark of the action that the message showed (OutMessage).
+	Shown string `json:"shown,omitempty"`
 	// Reason is why the person refused, or "".
 	Reason string    `json:"reason,omitempty"`
 	At     time.Time `json:"at"`
@@ -127,7 +129,7 @@ func decisionPost(q Post, d Decision, handle, member string) Post {
 	case DecisionRefused:
 		if d.Reason != "" {
 			info[keyReason] = d.Reason
-			text += " Reason: " + d.Reason
+			text += " Reason from " + member + ": " + d.Reason
 		}
 	}
 	if needs, _ := ApprovalNeeds(q); needs != "" {
@@ -160,7 +162,9 @@ func decisionPost(q Post, d Decision, handle, member string) Post {
 func (i *Inbound) Decide(ctx context.Context, d Decision) error {
 	late := i.clock.Now().Sub(d.At) > askTTL
 	l, lock, ok := i.linkOf(d.Channel)
-	if !ok && !late {
+	// A revocation is tried for as long as an approval can last: to give up
+	// leaves a permission that a person took away.
+	if !ok && (!late || d.Decided == DecisionRevoked && i.clock.Now().Sub(d.At) < maxActionWindow()) {
 		return ErrNotRunning
 	}
 	refuse := func(note string) error {
@@ -216,6 +220,14 @@ func (i *Inbound) Decide(ctx context.Context, d Decision) error {
 		if needs != "" && d.Decided == DecisionApproved {
 			if _, why := ActionOf(q, needs); why != "" {
 				return refuse(why + ", so nobody can approve this question. Ask the agent to ask again, and to name the action.")
+			}
+			// An older version of the gateway showed questions with no action.
+			// The person approves what the message said, so it must say it.
+			if m, ok := Render(q, l, i.cfg.State, MarkdownBlockBytes); !ok || m.Shown != d.Shown {
+				if !ok || i.slack.Update(ctx, d.TS, m) != nil {
+					return refuse("Your click did not count: this message does not show what you approve. Ask the agent to ask again.")
+				}
+				return refuse("Your click did not count: the message did not show what you approve. It shows it now. Read it, and click again.")
 			}
 		}
 		// A refusal is the safe side: the person who may answer a usual

@@ -12,7 +12,8 @@
     {
       "text": {
         "text": "*No action named.* Nobody can approve this question. Ask the agent to ask again, and to name the action.",
-        "type": "mrkdwn"
+        "type": "mrkdwn",
+        "verbatim": true
       },
       "type": "section"
     },

@@ -54,9 +54,11 @@ func (r approveRig) both(t *testing.T, sandbox core.Link) (prod, sand core.Decis
 		}
 	}
 	r.clock.Advance(1e9)
+	sent := r.slack.Sent()
+	shown := sent[len(sent)-1].Shown
 	click := func(channel string) core.Decision {
 		all := r.slack.Messages(channel)
-		return core.Decision{ID: "click/" + channel, Team: "T1", Channel: channel, TS: all[len(all)-1].TS, User: "U1", Question: question1, Decided: core.DecisionApproved, At: r.clock.Now()}
+		return core.Decision{ID: "click/" + channel, Team: "T1", Channel: channel, TS: all[len(all)-1].TS, User: "U1", Question: question1, Shown: shown, Decided: core.DecisionApproved, At: r.clock.Now()}
 	}
 	return click("C1"), click("C2")
 }

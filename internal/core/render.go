@@ -145,7 +145,7 @@ func approvalButtons(m OutMessage, p Post) OutMessage {
 	}
 	m.Buttons = p.EventID
 	line, approvable := actionLine(p)
-	m.Action, m.NoApprove = line, !approvable
+	m.Action, m.NoApprove, m.Shown = line, !approvable, shownMark(line)
 	// The name is what the agent says of itself. The stamp is the
 	// account that it really wrote with.
 	if p.By != "" {
