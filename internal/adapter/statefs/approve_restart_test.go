@@ -76,7 +76,7 @@ func (r *restartRig) start() {
 		r.t.Fatal(err)
 	}
 	r.out = core.NewOutbound(core.OutboundConfig{State: state, Identity: "slack-gateway", Buttons: func() bool { return true }}, r.conv, r.slack, j, r.clock)
-	r.in = core.NewInbound(core.InboundConfig{State: state, Address: r.addr, Whisper: r.whisper}, r.conv, r.slack, j, r.clock)
+	r.in = core.NewInbound(core.InboundConfig{State: state, Identity: "slack-gateway", Address: r.addr, Whisper: r.whisper}, r.conv, r.slack, j, r.clock)
 	r.in.Attach(r.link)
 }
 

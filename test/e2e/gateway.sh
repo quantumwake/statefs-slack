@@ -240,7 +240,7 @@ parley_check() {
   local want=$1 words=$2 what=$3 line code=0; shift 3
   line=$(parley approve check "$@" --channel "$PARLEY_CHANNEL") || code=$?
   [ "$code" = "$want" ] || fail "$what: parley approve check ended with $code, want $want: $line"
-  case "$want,$line" in 0,"approved: "*|1,"refused: "*|2,"no proof, do not act: "*) ;; *) fail "$what: exit $code with the line: $line" ;; esac
+  case "$want,$line" in 0,"approved: "*|1,"refused: "*|1,"revoked: "*|2,"no proof, do not act: "*) ;; *) fail "$what: exit $code with the line: $line" ;; esac
   case "$line" in *"$words"*) ;; *) fail "$what: the line does not say '$words': $line" ;; esac
 }
 
@@ -1341,7 +1341,7 @@ talk_parley() {
   out=$(click "$E_USER" Revoke); [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "a click was answered $(jq -c . <<<"$out")"
   two_answers() { [ "$(answers_to "$yes")" = 2 ]; }
   wait_until 60 "the revocation of the approval of parley" two_answers
-  out=$(parley approve check "$yes" --needs merge --channel "$PARLEY_CHANNEL") && fail "a revoked approval is a yes: $out"
+  parley_check 1 "(needs merge)" "after Revoke" "$yes" --needs merge
 
   parley_asks ask_merge "parley asks to merge again $RUN" "repo=acme/app,pr=45,head=$head"; no=$ASKED
   refuse ""
@@ -1360,7 +1360,7 @@ talk_parley() {
   done
   [ "$(answers_to "$forged")" = 2 ] || fail "the false answers are not in the conversation"
   parley_check 2 "no answer with the gateway's stamp (2 without" "a false answer of an administrator" "$forged" --needs release
-  echo "PASS talk parley: the true parley asks, and its check says yes after Approve, never after Revoke, and no after Refuse; it finds no proof before the click, with no --needs, with another --needs, and for a false answer in the old and the new form"
+  echo "PASS talk parley: the true parley asks, and its check says yes after Approve, and no after Revoke and after Refuse; it finds no proof before the click, with no --needs, with another --needs, and for a false answer in the old and the new form"
 }
 
 # talk_kinds: the second gate of SPEC-0008. A part of step_talk: the person
