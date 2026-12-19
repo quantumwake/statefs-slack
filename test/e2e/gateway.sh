@@ -154,7 +154,7 @@ SEALING=statefs-slack-sealing
 TAGFILE="$STATE/gw-image-tag"
 RUNFILE="$STATE/gw-run"
 GW_HOST=slack-gw.statefs.localhost
-HOME_ORIGIN="http://home.statefs.localhost:8503"
+HOME_ORIGIN="http://home.statefs.localhost:$PORT"
 # The conversations of one run carry its id, so a second run on the same
 # cluster starts from empty conversations (the image step makes the id).
 names() {
@@ -381,7 +381,7 @@ step_fake() {
   kubectl create namespace "$FAKE_NS" --dry-run=client -o yaml | kubectl apply -f - >/dev/null
   kubectl -n "$FAKE_NS" create secret generic fakeslack-app --from-file=client-secret="$STATE/gw/slack-client-secret" --from-file=signing-secret="$STATE/gw/slack-signing-secret" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
-  sed -e "s#__IMAGE__#fakeslack:$(tag)#" -e "s#__RUN__#$RUN#" test/e2e/fakeslack-hub.yaml | kubectl apply -f - >/dev/null
+  sed -e "s#__IMAGE__#fakeslack:$(tag)#" -e "s#__RUN__#$RUN#" -e "s#:8503/#:$PORT/#" test/e2e/fakeslack-hub.yaml | kubectl apply -f - >/dev/null
   kubectl -n "$FAKE_NS" rollout status deployment/fakeslack --timeout=120s >/dev/null
   ensure_fake
   slack_post acme /control/channel "{\"id\":\"$A_CH_SUP\",\"name\":\"support\",\"is_member\":true}" >/dev/null
@@ -436,10 +436,11 @@ step_chart() {
   app_secrets
   kubectl -n "$NS" create secret generic statefs-slack-app --from-file=client-secret="$STATE/gw/slack-client-secret" --from-file=signing-secret="$STATE/gw/slack-signing-secret" \
     --dry-run=client -o yaml | kubectl apply -f - >/dev/null
+  sed "s#localhost:8503#localhost:$PORT#" test/e2e/values-gateway-kind.yaml > "$STATE/gw/values.yaml"
   helm upgrade --install "$RELEASE" deploy/gateway-chart -n "$NS" --wait --timeout 6m \
     --set statefs.directory="http://directory.statefs.localhost:$PORT" \
     --set image.repository=statefs-slack --set image.tag="$(tag)" --set image.pullPolicy=Never \
-    -f test/e2e/values-gateway-kind.yaml
+    -f "$STATE/gw/values.yaml"
   kubectl -n "$NS" rollout status "deployment/$RELEASE-api" --timeout=120s >/dev/null
   kubectl -n "$NS" rollout status "deployment/$RELEASE-worker" --timeout=120s >/dev/null
   [ "$(kubectl -n "$NS" get pods -l app.kubernetes.io/component=api --field-selector=status.phase=Running -o name | wc -l | tr -d ' ')" = 2 ] || fail "the API does not run in 2 replicas"
