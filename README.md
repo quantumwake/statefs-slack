@@ -74,6 +74,7 @@ A statefs channel goes public when its owner grants the bridge identity read and
 | [SPEC-0007](docs/SPEC-0007-instruct-and-choices.md) | The Instruct permission, questions with choices, requests with a live status, all from Slack. |
 | [SPEC-0008](docs/SPEC-0008-slack-rights-to-kinds.md) | Each right in Slack becomes a kind of post, and the channel can limit the kinds. The gateway part is built; the plugin page in home is not. |
 | [SPEC-0009](docs/SPEC-0009-plugin-ui-in-home.md) | Draft: all pages and texts of the Slack plugin move to home, and the gateway sends data and codes. |
+| [SPEC-0010](docs/SPEC-0010-the-action-of-an-approval.md) | A question for a merge, a release or a delete names its exact action. A person approves that action, can refuse with a reason, and can revoke an approval. |
 | [Spec](docs/SPEC.md) | The rules: what goes out, what comes in, the invariants and the security notes. |
 
 ## License

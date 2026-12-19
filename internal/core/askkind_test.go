@@ -25,7 +25,7 @@ func TestTheKindOfAQuestionSaysWhichPermissionItNeeds(t *testing.T) {
 	} {
 		t.Run(kind, func(t *testing.T) {
 			r := newApproveRig(t)
-			d := r.askKind(t, kind, nil)
+			d := r.askKind(t, kind, actionContent(c.perm))
 			sent := r.slack.Sent()
 			if m := sent[len(sent)-1]; m.Buttons != question1 || !strings.HasPrefix(m.Context, c.line) {
 				t.Fatalf("the question in Slack: %+v", m)

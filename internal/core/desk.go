@@ -296,6 +296,9 @@ func (d *PeopleDesk) SendAsk(ctx context.Context, payload []byte) (field, why st
 	if d.forms == nil {
 		return "", "", nil
 	}
+	if c, ok := d.forms.ReadRefusal(payload); ok {
+		return d.sendRefusal(ctx, c)
+	}
 	a, ok := d.forms.ReadAsk(payload)
 	if !ok {
 		return "", "", nil
@@ -334,9 +337,25 @@ func (d *PeopleDesk) SendAsk(ctx context.Context, payload []byte) (field, why st
 	return "", "", nil
 }
 
-// Click takes a click on Approve or Refuse, and gives it to the worker,
-// which decides if it counts. handled is false when the payload is not such
-// a click.
+// sendRefusal gives a refusal with its reason to the worker, which decides if
+// it counts. The field of the reason has the name of the text of SendAsk.
+func (d *PeopleDesk) sendRefusal(ctx context.Context, c Decision) (field, why string, err error) {
+	c.Reason = strings.TrimSpace(c.Reason)
+	if LooksSecret(c.Reason) {
+		return AskFieldText, "This looks like it holds a password or a key. Take it out.", nil
+	}
+	c.Reason = firstRunes(c.Reason, MaxReason)
+	org, err := d.orgOfClick(ctx, c)
+	if err != nil {
+		return "", "", err
+	}
+	return "", "", d.store(ctx, org, c)
+}
+
+// Click takes a click on a button of a question. Approve and Revoke go to the
+// worker, which decides if they count. Refuse opens the form for the reason,
+// and nothing is decided until the person sends it. handled is false when the
+// payload is not such a click.
 func (d *PeopleDesk) Click(ctx context.Context, payload []byte) (handled bool, err error) {
 	if d.forms == nil {
 		return false, nil
@@ -345,23 +364,47 @@ func (d *PeopleDesk) Click(ctx context.Context, payload []byte) (handled bool, e
 	if !ok {
 		return false, nil
 	}
-	if c.ID == "" || c.Team == "" || c.Channel == "" || c.TS == "" || !IsULID(c.Question) || CleanID(c.User) == "" || CleanID(c.User) != c.User {
-		return true, fmt.Errorf("%w: this is not a button of statefs", ErrBadInput)
-	}
-	org, err := d.orgs.ByTeam(ctx, c.Team)
-	if err != nil {
-		return true, fmt.Errorf("look up the workspace: %w", err)
-	}
-	if d.otherApp(org) {
-		return true, fmt.Errorf("%w: another Slack app connects this workspace to statefs, so a button of this one does nothing", ErrBadInput)
-	}
-	c.At = d.clock.Now()
-	row, err := decisionEvent(org.Tenant, c)
+	org, err := d.orgOfClick(ctx, c)
 	if err != nil {
 		return true, err
 	}
+	if c.Decided != DecisionRefused {
+		return true, d.store(ctx, org, c)
+	}
+	token, err := d.botToken(org)
+	if err != nil {
+		return true, err
+	}
+	if err := d.forms.OpenRefuse(ctx, token, c); err != nil {
+		return true, fmt.Errorf("open the form of Refuse: %w", err)
+	}
+	return true, nil
+}
+
+// orgOfClick checks a click, and answers the organization of its workspace.
+func (d *PeopleDesk) orgOfClick(ctx context.Context, c Decision) (Org, error) {
+	if c.ID == "" || c.Team == "" || c.Channel == "" || c.TS == "" || !IsULID(c.Question) || CleanID(c.User) == "" || CleanID(c.User) != c.User {
+		return Org{}, fmt.Errorf("%w: this is not a button of statefs", ErrBadInput)
+	}
+	org, err := d.orgs.ByTeam(ctx, c.Team)
+	if err != nil {
+		return Org{}, fmt.Errorf("look up the workspace: %w", err)
+	}
+	if d.otherApp(org) {
+		return Org{}, fmt.Errorf("%w: another Slack app connects this workspace to statefs, so a button of this one does nothing", ErrBadInput)
+	}
+	return org, nil
+}
+
+// store puts a click in the inbox of the worker, with the time of now.
+func (d *PeopleDesk) store(ctx context.Context, org Org, c Decision) error {
+	c.At = d.clock.Now()
+	row, err := decisionEvent(org.Tenant, c)
+	if err != nil {
+		return err
+	}
 	_, err = d.inbox.Add(ctx, row)
-	return true, err
+	return err
 }
 
 // ConnectPreview is what home shows before the person clicks Connect.

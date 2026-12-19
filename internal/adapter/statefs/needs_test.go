@@ -1,6 +1,9 @@
 package statefs
 
 import (
+	"encoding/json"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/quantumwake/statefs/pkg/types"
@@ -68,6 +71,45 @@ func TestNeedsOfAStoredAskKind(t *testing.T) {
 		}
 		if needs, ok := core.ApprovalNeeds(p); needs != c.needs || ok != c.ok {
 			t.Errorf("%s: needs %q, ok %v", name, needs, ok)
+		}
+	}
+}
+
+// The action of a question (SPEC-0010) is the same from the WAL and from a
+// sealed block, also when the block gives the nested object as text.
+func TestTheActionOfAStoredQuestion(t *testing.T) {
+	const head = "543b7a1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f50"
+	const action = `{"kind":"merge","repo":"quantumwake/statefs","pr":31,"head":"` + head + `"}`
+	for name, c := range map[string]struct {
+		content any
+		why     string
+	}{
+		"in the WAL":                  {map[string]any{"text": "Merge?", "action": map[string]any{"kind": "merge", "repo": "quantumwake/statefs", "pr": json.Number("31"), "head": head}}, ""},
+		"sealed":                      {`{"text":"Merge?","action":` + action + `}`, ""},
+		"sealed, the action is text":  {`{"text":"Merge?","action":` + strconv.Quote(action) + `}`, ""},
+		"sealed, the pr is text":      {`{"text":"Merge?","action":` + strings.Replace(action, "31", `"31"`, 1) + `}`, "The action cannot be read"},
+		"sealed, no action":           {`{"text":"Merge?"}`, "No action named"},
+		"content that cannot be read": {`{"text":"Merge?","action":` + action, "No action named"},
+	} {
+		p, err := decodePost(types.Record{"event_id": "01J6AAAAAAAAAAAAAAAAAAAA31", "kind": "post.ask_merge", "session_id": "25fde3bf-8c08-4b6a-957b-23feaf07ee33", "content": c.content})
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		a, why := core.ActionOf(p, core.PermMerge)
+		if why != c.why || (why == "" && (a.PR != 31 || a.Head != head || a.Repo != "quantumwake/statefs")) {
+			t.Errorf("%s: %+v, %q, want %q", name, a, why, c.why)
+		}
+	}
+}
+
+// The journal keeps when an approval ends, and nothing for a decision that
+// has no end.
+func TestTheJournalKeepsTheEndOfAnApproval(t *testing.T) {
+	for _, end := range []int64{0, 1797653400123} {
+		e := core.JournalEntry{Type: core.EntryDecision, Conversation: "talk", ConversationID: "ns1", Channel: "C1", EventID: "ev1", TS: "1.2", Dir: core.DecisionApproved, Position: end}
+		got, ok := decodeEntry(encodeEntry(e))
+		if !ok || got.Position != end || got.Dir != core.DecisionApproved || got.TS != "1.2" {
+			t.Errorf("%d: %+v, %v", end, got, ok)
 		}
 	}
 }

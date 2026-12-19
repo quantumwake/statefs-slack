@@ -1,0 +1,31 @@
+{
+  "blocks": [
+    {
+      "elements": [
+        {
+          "text": "Needs: Merge · question",
+          "type": "mrkdwn"
+        }
+      ],
+      "type": "context"
+    },
+    {
+      "text": {
+        "text": "*Merge:* <https://github.com/quantumwake/statefs/pull/31|quantumwake/statefs #31> · commit `543b7a1c0d`",
+        "type": "mrkdwn"
+      },
+      "type": "section"
+    },
+    {
+      "text": "All checks passed. May I go on?",
+      "type": "markdown"
+    },
+    {
+      "text": {
+        "text": "Approved by <@U1> (dana)\nRevoked by <@U2> (sam) <!date^1797649800^{date_short_pretty} at {time}|2026-12-19 03:10 UTC>",
+        "type": "mrkdwn"
+      },
+      "type": "section"
+    }
+  ]
+}

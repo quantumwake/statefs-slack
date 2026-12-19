@@ -21,6 +21,7 @@ buttons in Slack. The gateway counts a click only from a person who has the
 
 It is for normal work: a change of a plan, a run that costs money, and today also a merge.
 [SPEC-0007](SPEC-0007-instruct-and-choices.md) gives a merge, a release and a delete their own permissions.
+[SPEC-0010](SPEC-0010-the-action-of-an-approval.md) ties their approvals to one named action, adds a reason to Refuse, and adds Revoke.
 It is **not** for a deploy, a delete or a change of permissions. Those need Part B.
 
 # Part A: usual approvals in Slack
@@ -104,14 +105,15 @@ One `post.answer`, with `to` = the session that asked and `reply_to` = the quest
 
 | Field | Value |
 |---|---|
-| `decision` | `approved` or `refused` |
+| `decision` | `approved`, `refused` or `revoked` (SPEC-0010) |
+| `decided_at` | when the gateway got the click, in UTC (SPEC-0010) |
 | `question` | the event id of the question |
 | `needs` | only when the question had a `needs` (SPEC-0007): `merge`, `release` or `delete`. The click counted only for a person with that permission (and Instruct). |
 | `position` | the statefs row position of the question that was really shown (a whole number, 0 or more). Nobody can choose or change it. |
 | `member` | the statefs member who decided |
 | `user`, `ts`, `channel`, `team` | the Slack user and the message |
 
-A question gets one answer. A second click, the opposite click and a repeat from Slack all change nothing. The answer has an event id that is made from the question, so a repeat after a failure is the same post.
+A question gets one answer. Only Revoke adds a second decision (SPEC-0010), and it wins. A second click, the opposite click and a repeat from Slack all change nothing. The answer has an event id that is made from the question, so a repeat after a failure is the same post.
 
 **An agent must check the answer before it acts.** Any seat that can write in the channel can write a post that looks like an approval, with any name. It cannot write the stamp `_by`: the statefs member server sets it. The text that wakes an agent does not show `_by`, so read the row:
 
@@ -143,7 +145,7 @@ A small command in parley that does this check (`parley approve check <question 
 - **It does not stop an agent that does not ask, or does not check.** It is an answer, not a lock.
 - **A stolen Slack account can approve.** So can a person who controls the gateway, or an agent that controls the person's screen.
 - **It is in the link's channel.** Everyone in the Slack channel sees the question and who decided.
-- **The answer does not expire.** The agent must use it for the thing in the question only, one time.
+- **The answer to a usual question does not expire.** The agent must use it for the thing in the question only, one time. An approval of a merge, a release or a delete ends (SPEC-0010).
 
 For these reasons a deploy, a delete or a change of permissions must not accept an approval from Slack.
 
@@ -155,7 +157,7 @@ For these reasons a deploy, a delete or a change of permissions must not accept 
 | statefs or the directory | The worker tries again every 3 seconds, for 10 minutes. Then the person sees "Click again". |
 | The reply of statefs is lost | The first decision counts. The next try writes the same post, never the opposite one. |
 | The journal | The answer goes out. The journal row waits in memory. |
-| Slack, when the buttons must go | The buttons stay. A click on them gets "Somebody has already answered this question." |
+| Slack, when the buttons must go | The buttons stay, and the gateway tries again a few times. A click on them gets "Somebody has already answered this question." |
 | The worker dies between the answer and the journal | After the start, the worker reads its own answer in the channel and closes the question. |
 
 | One conversation in two channels | The answer belongs to the stored question (conversation id and event id), not to a link. The first decision counts, from whichever channel it comes. A later click in the other channel is told that the question was answered. Only the message that was clicked first loses its buttons today. |

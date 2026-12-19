@@ -198,7 +198,7 @@ func (o *Outbound) one(ctx, keep context.Context, l Link, p Post) (bool, error) 
 	}
 	// The context line (the stage, the outcome and who the post is for)
 	// goes to Slack too.
-	if LooksSecret(p.Text) || LooksSecret(contextLine(p)) {
+	if LooksSecret(p.Text) || LooksSecret(contextLine(p)) || LooksSecret(m.Action) {
 		o.cfg.Observe.tell(l, ObsSecret)
 		return false, nil
 	}

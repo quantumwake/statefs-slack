@@ -45,7 +45,7 @@ func (r approveRig) second(t *testing.T) core.Link {
 func (r approveRig) both(t *testing.T, sandbox core.Link) (prod, sand core.Decision) {
 	t.Helper()
 	q := core.Post{EventID: question1, Kind: "post.question", Role: "assistant", Source: "claude-code", Identity: "arch", Participant: "reporter",
-		TSMs: 1, Text: "Merge #42 to main?", Session: sessP, Tags: []string{core.TagApprove}, Content: map[string]any{"needs": "merge"}, Position: -1, By: "acme.agent"}
+		TSMs: 1, Text: "Merge #42 to main?", Session: sessP, Tags: []string{core.TagApprove}, Content: map[string]any{"needs": "merge", "action": actionOf("merge")}, Position: -1, By: "acme.agent"}
 	r.conv.Seed(r.link.ConversationID, q)
 	r.conv.Seed(sandbox.ConversationID, q)
 	for _, l := range []core.Link{r.link, sandbox} {

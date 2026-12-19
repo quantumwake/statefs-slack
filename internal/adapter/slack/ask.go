@@ -86,28 +86,107 @@ func (k *Checker) ReadAsk(payload []byte) (a core.Ask, ok bool) {
 	}, true
 }
 
-// The buttons of a question that asks for an approval (SPEC-0006). Each
-// holds the event id of the question.
+// The buttons of a question that asks for an approval (SPEC-0006 and
+// SPEC-0010). Each holds the event id of the question.
 const (
 	decisionBlock = "statefs_decision"
 	approveButton = "approve"
 	refuseButton  = "refuse"
+	revokeButton  = "revoke"
 )
 
-func decisionButtons(question string) map[string]any {
-	button := func(action, label, style string) map[string]any {
+// decisionButtons answers the buttons of a message, or nil. Slack has no
+// button that is shown and cannot be clicked, so a question that nobody can
+// approve has only Refuse.
+func decisionButtons(m core.OutMessage) map[string]any {
+	button := func(action, label, style, question string) map[string]any {
 		return map[string]any{"type": "button", "action_id": action, "text": plainText(label), "style": style, "value": question}
 	}
-	return map[string]any{"type": "actions", "block_id": decisionBlock, "elements": []any{
-		button(approveButton, "Approve", "primary"), button(refuseButton, "Refuse", "danger"),
-	}}
+	var buttons []any
+	if m.Buttons != "" && !m.NoApprove {
+		buttons = append(buttons, button(approveButton, "Approve", "primary", m.Buttons))
+	}
+	if m.Buttons != "" {
+		buttons = append(buttons, button(refuseButton, "Refuse", "danger", m.Buttons))
+	}
+	if m.Revoke != "" {
+		buttons = append(buttons, button(revokeButton, "Revoke", "danger", m.Revoke))
+	}
+	if buttons == nil {
+		return nil
+	}
+	return map[string]any{"type": "actions", "block_id": decisionBlock, "elements": buttons}
+}
+
+// refuseCallback names the form that Refuse opens.
+const refuseCallback = "statefs_refuse"
+
+// refusing is the question that a form refuses. It goes in private_metadata,
+// which Slack gives back and the person cannot change.
+type refusing struct {
+	Channel  string `json:"channel"`
+	TS       string `json:"ts"`
+	Question string `json:"question"`
+}
+
+// OpenRefuse implements core.AskForms. The reason is optional: nobody must be
+// stopped from refusing.
+func (k *Checker) OpenRefuse(ctx context.Context, botToken string, d core.Decision) error {
+	about, err := json.Marshal(refusing{Channel: d.Channel, TS: d.TS, Question: d.Question})
+	if err != nil {
+		return err
+	}
+	view := map[string]any{
+		"type": "modal", "callback_id": refuseCallback, "private_metadata": string(about),
+		"title": plainText("Refuse"), "submit": plainText("Refuse"), "close": plainText("Cancel"),
+		"blocks": []any{
+			map[string]any{"type": "input", "block_id": core.AskFieldText, "label": plainText("Reason"), "optional": true,
+				"element": map[string]any{"type": "plain_text_input", "action_id": core.AskFieldText, "multiline": true, "max_length": core.MaxReason, "focus_on_load": true},
+				"hint":    plainText("The agent gets the reason, and everybody in the channel sees it.")},
+		},
+	}
+	return refused(k.client(botToken).call(ctx, "views.open", nil, map[string]any{"trigger_id": d.Trigger, "view": view}, nil))
+}
+
+// ReadRefusal implements core.AskForms: the sent form of OpenRefuse.
+func (k *Checker) ReadRefusal(payload []byte) (core.Decision, bool) {
+	var p struct {
+		Type string `json:"type"`
+		Team struct {
+			ID string `json:"id"`
+		} `json:"team"`
+		User struct {
+			ID string `json:"id"`
+		} `json:"user"`
+		View struct {
+			ID       string `json:"id"`
+			Callback string `json:"callback_id"`
+			Metadata string `json:"private_metadata"`
+			State    struct {
+				Values map[string]map[string]struct {
+					Value string `json:"value"`
+				} `json:"values"`
+			} `json:"state"`
+		} `json:"view"`
+	}
+	var about refusing
+	if json.Unmarshal(payload, &p) != nil || p.Type != "view_submission" || p.View.Callback != refuseCallback || p.View.ID == "" ||
+		json.Unmarshal([]byte(p.View.Metadata), &about) != nil {
+		return core.Decision{}, false
+	}
+	return core.Decision{
+		ID:   strings.Join([]string{p.Team.ID, "refuse", p.View.ID}, "/"),
+		Team: p.Team.ID, Channel: about.Channel, TS: about.TS, User: p.User.ID, Question: about.Question,
+		Decided: core.DecisionRefused, Reason: p.View.State.Values[core.AskFieldText][core.AskFieldText].Value,
+	}, true
 }
 
 // ReadDecision implements core.AskForms: the block_actions of a button.
 func (k *Checker) ReadDecision(payload []byte) (core.Decision, bool) {
 	var p struct {
-		Type string `json:"type"`
-		Team struct {
+		Type    string `json:"type"`
+		Trigger string `json:"trigger_id"`
+		Team    struct {
 			ID string `json:"id"`
 		} `json:"team"`
 		User struct {
@@ -130,13 +209,13 @@ func (k *Checker) ReadDecision(payload []byte) (core.Decision, bool) {
 		return core.Decision{}, false
 	}
 	a := p.Actions[0]
-	decided, ok := map[string]string{approveButton: core.DecisionApproved, refuseButton: core.DecisionRefused}[a.Action]
+	decided, ok := map[string]string{approveButton: core.DecisionApproved, refuseButton: core.DecisionRefused, revokeButton: core.DecisionRevoked}[a.Action]
 	if !ok || a.TS == "" {
 		return core.Decision{}, false
 	}
 	return core.Decision{
 		ID:   strings.Join([]string{p.Team.ID, p.Channel.ID, p.Message.TS, p.User.ID, a.Action, a.TS}, "/"),
-		Team: p.Team.ID, Channel: p.Channel.ID, TS: p.Message.TS, User: p.User.ID, Question: a.Value, Decided: decided,
+		Team: p.Team.ID, Channel: p.Channel.ID, TS: p.Message.TS, User: p.User.ID, Question: a.Value, Decided: decided, Trigger: p.Trigger,
 	}, true
 }
 

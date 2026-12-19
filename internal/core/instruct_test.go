@@ -298,7 +298,7 @@ func TestCheckBridgePostRight(t *testing.T) {
 			p.Kind, p.ReplyTo = "post.answer", question1
 			info(p)["decision"] = "approved"
 			info(p)["question"] = question1
-			info(p)["position"] = int64(3)
+			info(p)["position"], info(p)["decided_at"] = int64(3), epoch
 			delete(info(p), "right")
 		}, true},
 		"an unaddressed post": {func(p *core.Post) { p.Kind, p.To = "post.comment", ""; delete(info(p), "right") }, true},

@@ -1,0 +1,39 @@
+{
+  "blocks": [
+    {
+      "block_id": "text",
+      "element": {
+        "action_id": "text",
+        "focus_on_load": true,
+        "max_length": 500,
+        "multiline": true,
+        "type": "plain_text_input"
+      },
+      "hint": {
+        "text": "The agent gets the reason, and everybody in the channel sees it.",
+        "type": "plain_text"
+      },
+      "label": {
+        "text": "Reason",
+        "type": "plain_text"
+      },
+      "optional": true,
+      "type": "input"
+    }
+  ],
+  "callback_id": "statefs_refuse",
+  "close": {
+    "text": "Cancel",
+    "type": "plain_text"
+  },
+  "private_metadata": "{\"channel\":\"C1\",\"ts\":\"1700000000.000100\",\"question\":\"01J6AAAAAAAAAAAAAAAAAAAA30\"}",
+  "submit": {
+    "text": "Refuse",
+    "type": "plain_text"
+  },
+  "title": {
+    "text": "Refuse",
+    "type": "plain_text"
+  },
+  "type": "modal"
+}

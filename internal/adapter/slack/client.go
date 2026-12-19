@@ -390,12 +390,20 @@ func messageBody(m core.OutMessage) map[string]any {
 				"type": "context", "elements": []any{map[string]any{"type": "mrkdwn", "text": m.Context}},
 			})
 		}
+		section := func(text string) map[string]any {
+			return map[string]any{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": text}}
+		}
+		// What statefs says about the action comes before the words of the
+		// agent, so that they cannot push it down.
+		if m.Action != "" {
+			blocks = append(blocks, section(m.Action))
+		}
 		blocks = append(blocks, map[string]any{"type": "markdown", "text": m.Markdown})
 		if m.Decision != "" {
-			blocks = append(blocks, map[string]any{"type": "section", "text": map[string]any{"type": "mrkdwn", "text": m.Decision}})
+			blocks = append(blocks, section(m.Decision))
 		}
-		if m.Buttons != "" {
-			blocks = append(blocks, decisionButtons(m.Buttons))
+		if buttons := decisionButtons(m); buttons != nil {
+			blocks = append(blocks, buttons)
 		}
 		body["blocks"] = blocks
 	}

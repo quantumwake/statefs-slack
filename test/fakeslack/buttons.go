@@ -96,7 +96,7 @@ func (s *Server) Click(channel, ts, user, label string) ([]byte, error) {
 				continue
 			}
 			return json.Marshal(map[string]any{
-				"type": "block_actions", "team": map[string]any{"id": s.team}, "user": map[string]any{"id": user, "team_id": s.team},
+				"type": "block_actions", "trigger_id": s.triggerLocked(user), "team": map[string]any{"id": s.team}, "user": map[string]any{"id": user, "team_id": s.team},
 				"channel": map[string]any{"id": channel}, "message": map[string]any{"ts": ts},
 				"container": map[string]any{"type": "message", "message_ts": ts, "channel_id": channel},
 				"actions":   []any{map[string]any{"type": "button", "block_id": a.Block, "action_id": e.Action, "value": e.Value, "action_ts": s.nextTS()}},

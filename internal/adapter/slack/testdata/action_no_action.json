@@ -1,0 +1,40 @@
+{
+  "blocks": [
+    {
+      "elements": [
+        {
+          "text": "Needs: Merge · question",
+          "type": "mrkdwn"
+        }
+      ],
+      "type": "context"
+    },
+    {
+      "text": {
+        "text": "*No action named.* Nobody can approve this question. Ask the agent to ask again, and to name the action.",
+        "type": "mrkdwn"
+      },
+      "type": "section"
+    },
+    {
+      "text": "All checks passed. May I go on?",
+      "type": "markdown"
+    },
+    {
+      "block_id": "statefs_decision",
+      "elements": [
+        {
+          "action_id": "refuse",
+          "style": "danger",
+          "text": {
+            "text": "Refuse",
+            "type": "plain_text"
+          },
+          "type": "button",
+          "value": "01J6AAAAAAAAAAAAAAAAAAAA30"
+        }
+      ],
+      "type": "actions"
+    }
+  ]
+}
