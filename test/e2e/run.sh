@@ -88,7 +88,8 @@ say() { printf '\n== %s\n' "$*"; }
 fail() { echo "FAIL: $*" >&2; exit 1; }
 kubectl() { command kubectl --kubeconfig "$KCFG" --context "$CTX" "$@"; }
 helm() { command helm --kubeconfig "$KCFG" --kube-context "$CTX" "$@"; }
-admin() { "$PY" -I test/e2e/admin.py "$STATE" "$PORT" "$@"; }
+# HOME is the rig's: the client would sign in with the identity file of the person who runs this.
+admin() { HOME="$STATE" "$PY" -I test/e2e/admin.py "$STATE" "$PORT" "$@"; }
 
 # guard: the kubeconfig is the demo's, its context is kind-<name>, and its
 # server is local. Runs before any step that talks to the cluster.
