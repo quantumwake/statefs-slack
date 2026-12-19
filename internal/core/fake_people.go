@@ -540,8 +540,8 @@ func (f *FakeAskForms) OpenRefuse(ctx context.Context, bot string, d Decision) e
 	case d.Trigger == "":
 		return fmt.Errorf("%w: no trigger", ErrBadInput)
 	}
-	if _, limited := ctx.Deadline(); !limited {
-		return fmt.Errorf("%w: Slack waits for 3 seconds, and this call has no limit", ErrBadInput)
+	if end, limited := ctx.Deadline(); !limited || time.Until(end) > 3*time.Second {
+		return fmt.Errorf("%w: Slack waits for 3 seconds, and this call can take longer", ErrBadInput)
 	}
 	f.refusing = append(f.refusing, d)
 	return nil

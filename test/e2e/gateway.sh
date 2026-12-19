@@ -1301,7 +1301,7 @@ step_talk() {
   echo "PASS talk ask kinds: a post.ask_merge shows that it needs Merge; a person with Approve only is refused; a person with Instruct and Merge answers it with a post.decision that names post.ask_merge; an unknown ask has no buttons"
   echo "PASS talk action: the question shows the pull request and its commit, and the decision names them and its time; Revoke adds a second decision and ends the buttons; with no action there is no Approve, and Refuse stores the reason"
 
-  [ -z "${PARLEY_BIN:-}" ] || talk_parley
+  if [ -n "${PARLEY_BIN:-}" ]; then talk_parley; else echo "SKIP talk parley, talk gate: PARLEY_BIN is not set"; fi
   talk_kinds
 
   # the admin ends it
@@ -1361,13 +1361,13 @@ talk_parley() {
   out=$(click "$E_USER" Revoke); [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "a click was answered $(jq -c . <<<"$out")"
   two_answers() { [ "$(answers_to "$yes")" = 2 ]; }
   wait_until 60 "the revocation of the approval of parley" two_answers
-  parley_check 1 "(needs merge)" "after Revoke" "$yes" --needs merge
+  parley_check 1 "revoked: " "after Revoke" "$yes" --needs merge
   gate_check 1 "not approved: revoked" "the merge after Revoke" "$yes" "$merge"
 
   parley_asks ask_merge "parley asks to merge again $RUN" "repo=acme/app,pr=45,head=$head"; no=$ASKED
   refuse ""
   wait_until 60 "the refusal to the question of parley" has_answer "$no"
-  parley_check 1 "(needs merge)" "after Refuse" "$no" --needs merge
+  parley_check 1 "refused: " "after Refuse" "$no" --needs merge
   gate_check 1 "not approved: refused" "the merge after Refuse" "$no" "${merge/44/45}"
 
   # A release and a delete: the same way, each with its own permission.
