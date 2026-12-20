@@ -58,7 +58,7 @@ helm install ss deploy/chart -n statefs-slack \
   --set 'links[0].conversation=statefs' --set 'links[0].channel=C0123456789'
 ```
 
-The same with a values file: `helm install ss deploy/chart -n statefs-slack -f my-values.yaml`. The chart is not published as a package yet; the image is `ghcr.io/quantumwake/statefs-slack:<version>` (the release workflow builds it for each `v*` tag, and the chart's `appVersion` must match the tag).
+The same with a values file: `helm install ss deploy/chart -n statefs-slack -f my-values.yaml`. The chart is not published as a package yet; the image is `ghcr.io/quantumwake/statefs-slack:<version>` (the release workflow builds it for each release: a merge to main that passes ci and e2e is released as the next patch, or as the version a pull request set in both charts; each chart's `appVersion` is the version of its image).
 
 `statefs.directory` and at least one link are required; `helm install` fails with a message when they are missing. Before the Deployment starts, the enroll Job makes a key, enrolls it with the URL, and stores the identity file in the Secret `statefs-slack-identity`. It does nothing when that Secret already holds an identity. After it succeeds, delete the URL Secret.
 
