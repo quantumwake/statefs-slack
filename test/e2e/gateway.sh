@@ -1338,7 +1338,9 @@ talk_parley() {
     wait_until 60 "the question of parley in Slack" has_asked "$2"
     q_ts=$(asked_ts "$2")
   }
-  answers_to() { rows_q "$E" "$E_GEN" '[.[] | select((.reply_to // "") == "'"$1"'")] | length'; }
+  # Only decisions count: the gate of parley also answers the question, with a post.status that says the approval was used.
+  answers_to() { rows_q "$E" "$E_GEN" '[.[] | select((.reply_to // "") == "'"$1"'" and (.kind == "post.decision" or .kind == "post.answer"))] | length'; }
+  used_notes() { rows_q "$E" "$E_GEN" '[.[] | select((.reply_to // "") == "'"$1"'" and .kind == "post.status" and (c|.used_approval) == "'"$1"'")] | length'; }
   has_answer() { [ "$(answers_to "$1")" -ge 1 ]; }
 
   local head=543b7a1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f50 wrong=0000000000000000000000000000000000000001
@@ -1358,6 +1360,7 @@ talk_parley() {
   PARLEY_SESSION=44444444-dddd-4ddd-8ddd-000000000005 gate_check 1 "posted by another session" "the merge in another session" "$yes" "$merge"
   gate_check 0 "approved merge" "the merge that the person approved" "$yes" "$merge"
   gate_check 1 "used before" "the same merge a second time" "$yes" "$merge"
+  [ "$(used_notes "$yes")" = 1 ] || fail "the gate wrote $(used_notes "$yes") notes that the approval was used, want 1"
   out=$(click "$E_USER" Revoke); [ "$(jq -r '[.status, .body] | join(",")' <<<"$out")" = "200," ] || fail "a click was answered $(jq -c . <<<"$out")"
   two_answers() { [ "$(answers_to "$yes")" = 2 ]; }
   wait_until 60 "the revocation of the approval of parley" two_answers
