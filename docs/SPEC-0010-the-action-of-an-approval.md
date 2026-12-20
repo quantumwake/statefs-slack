@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Built in the gateway, 2026-12-19. It needs a parley that sends `content.action` and checks it. |
+| Status | Built in the gateway, 2026-12-19 (v0.9.0). It needs parley v0.7.0 or newer, which sends `content.action` and checks it. |
 | Builds on | [SPEC-0006](SPEC-0006-approval-gates.md) (the two buttons), [SPEC-0007](SPEC-0007-instruct-and-choices.md) (Merge, Release, Delete) and [SPEC-0008](SPEC-0008-slack-rights-to-kinds.md) (the kinds) |
 | Read by | parley: it runs the action only when the decision is for that same action |
 
@@ -103,6 +103,6 @@ These fields are new, beside those of SPEC-0006 A3 and SPEC-0008:
 
 ## 7. Order of the releases
 
-A parley that sends `content.action` (`parley post --action`) must be released first. A question for a merge, a release or a delete from an older parley names no action, so nobody can approve it in Slack after this version of the gateway is deployed.
+A parley that sends `content.action` (`parley post --action`) must be released first: that is v0.7.0. A question for a merge, a release or a delete from an older parley names no action, so nobody can approve it in Slack after this version of the gateway is deployed.
 
 Inside the gateway, the API process and the worker can have different versions for a short time. An API process of the older version answers a click on a new Approve with an error, and nothing is stored. The person clicks again after the update. After a roll back, the agent must ask again.
