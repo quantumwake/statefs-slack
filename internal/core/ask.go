@@ -40,9 +40,15 @@ type AskForms interface {
 	// ReadAsk reads what Slack sends when a person does something with a
 	// form. ok is false when it is not a sent AskForm.
 	ReadAsk(payload []byte) (a Ask, ok bool)
-	// ReadDecision reads a click on Approve or Refuse. ok is false for
-	// anything else.
+	// ReadDecision reads a click on Approve, Refuse or Revoke. ok is false
+	// for anything else.
 	ReadDecision(payload []byte) (d Decision, ok bool)
+	// OpenRefuse shows the form for the reason to the person who clicked
+	// Refuse (d.Trigger). Its errors are the ones of OpenAsk.
+	OpenRefuse(ctx context.Context, botToken string, d Decision) error
+	// ReadRefusal reads the sent form of OpenRefuse: the click on Refuse, with
+	// the reason. ok is false for anything else.
+	ReadRefusal(payload []byte) (d Decision, ok bool)
 }
 
 // Ask is a question that a person sent with the form.

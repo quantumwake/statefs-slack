@@ -107,6 +107,29 @@ func TestOwnAppPeopleOverTheSocket(t *testing.T) {
 	if answer, ok := fs.Envelope("interactive", json.RawMessage(click), 5*time.Second); !ok || answer != "" || inbox.Len() < 1 {
 		t.Fatalf("the click: %q, acked %v, %d rows", answer, ok, inbox.Len())
 	}
+
+	// Refuse opens the form for the reason, and the sent form is stored.
+	rows := inbox.Len()
+	if click, err = fs.Click("C1", ts, "U1", "Refuse"); err != nil {
+		t.Fatal(err)
+	}
+	if answer, ok := fs.Envelope("interactive", json.RawMessage(click), 5*time.Second); !ok || answer != "" || inbox.Len() != rows {
+		t.Fatalf("the click on Refuse: %q, acked %v, %d rows", answer, ok, inbox.Len()-rows)
+	}
+	if open, ok = fs.FormOf("U1"); !ok || open.View.Title.Text != "Refuse" {
+		t.Fatalf("the form of Refuse: %+v, %v", open.View, ok)
+	}
+	for reason, want := range map[string]string{"the key is AKIAIOSFODNN7EXAMPLE": `"response_action":"errors"`, "not today": ""} {
+		if sent, err = open.Submission("T0FAKE", "", reason); err != nil {
+			t.Fatal(err)
+		}
+		if answer, ok := fs.Envelope("interactive", json.RawMessage(sent), 5*time.Second); !ok || !strings.Contains(answer, want) || (want == "") != (answer == "") {
+			t.Fatalf("%q: %q, acked %v", reason, answer, ok)
+		}
+	}
+	if inbox.Len() != rows+1 {
+		t.Fatalf("%d rows for the refusal", inbox.Len()-rows)
+	}
 }
 
 // An own app from before /statefs has no scope for it: a button there would

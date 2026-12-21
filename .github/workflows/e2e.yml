@@ -26,12 +26,12 @@ jobs:
       KIND_VERSION: v0.27.0
       HELM_VERSION: v3.19.0
       KUBECTL_VERSION: v1.32.3
-      # statefs main with the kind rules of a namespace (statefs RFC-0035,
-      # pull request 11), which talk needs. v0.7.1 does not have them.
-      STATEFS_REF: ce5ce0f187b4ed0f04b21a5edb7a95b49e0b4249
+      # statefs v0.7.4, the version in production. talk needs the kind rules
+      # of a namespace (statefs RFC-0035), which v0.7.1 does not have.
+      STATEFS_REF: 6c1bf933dced01f5424ecb159d2237742de01bac
       STATEFS_DIR: ${{ github.workspace }}/statefs
-      # parley v0.5.0: it asks with post.ask_… and reads post.decision.
-      PARLEY_REF: bce64a0742a52e93436fd3d33f1e830d54e89530
+      # parley v0.7.0: it asks with --action, and has the approval gate.
+      PARLEY_REF: c5bdfd1f156b036eeea610bbeeaa309e40c327c9
       SS_E2E_LOGS: ${{ github.workspace }}/e2e-logs
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2

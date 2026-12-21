@@ -48,6 +48,52 @@ type State struct {
 	read    map[string]string // channel/root → the newest reply catch-up read (memory only)
 	decided map[string]bool   // conversation\x00question → answered with a button
 	hidden  map[string]string // link key → refused as private or shared; seen public up to this ts
+	reshow  map[string]Reshow // channel/ts → a question whose message must be shown again
+}
+
+// Reshow is a question whose message in Slack must be shown again at the time
+// At: the window of its approval ends then, or Slack did not take the last
+// update. Tries counts the updates that failed.
+type Reshow struct {
+	Channel, TS, Question string
+	At                    time.Time
+	Tries                 int
+}
+
+// maxReshowTries is how often a message is updated that Slack does not take.
+const maxReshowTries = 5
+
+// setReshow keeps r, or forgets it when nothing is to be done: it has no time,
+// or it failed too often (the message may be deleted).
+func (s *State) setReshow(r Reshow) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if r.At.IsZero() || r.Tries > maxReshowTries {
+		delete(s.reshow, tsKey(r.Channel, r.TS))
+		return
+	}
+	s.reshow[tsKey(r.Channel, r.TS)] = r
+}
+
+func (s *State) dropReshow(channel, ts string) { s.setReshow(Reshow{Channel: channel, TS: ts}) }
+
+func (s *State) reshowTries(channel, ts string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.reshow[tsKey(channel, ts)].Tries
+}
+
+// dueReshows answers what a channel must show again now.
+func (s *State) dueReshows(channel string, now time.Time) []Reshow {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var due []Reshow
+	for _, r := range s.reshow {
+		if r.Channel == channel && !r.At.After(now) {
+			due = append(due, r)
+		}
+	}
+	return due
 }
 
 // NewState makes an empty State. maxPairs and window default to MaxPairs
@@ -64,6 +110,7 @@ func NewState(maxPairs int, window time.Duration, clock Clock) *State {
 		byEvent: map[string]Pair{}, first: map[string]int64{}, later: map[string]Pair{}, byTS: map[string]Pair{},
 		out: map[string]int64{}, in: map[string]string{},
 		floor: map[string]string{}, read: map[string]string{}, hidden: map[string]string{}, decided: map[string]bool{},
+		reshow: map[string]Reshow{},
 	}
 }
 
@@ -105,6 +152,7 @@ func (s *State) apply(e JournalEntry) {
 		s.hidden[linkKey(e.Conversation, e.Channel)] = e.TS
 	case EntryDecision:
 		s.decided[decidedKey(e.ConversationID, e.EventID)] = true
+		s.applyWindow(e)
 	case EntryPair:
 		s.Add(Pair{
 			EventID: e.EventID, Conversation: e.Conversation, ConversationID: e.ConversationID, Channel: e.Channel,
@@ -112,6 +160,35 @@ func (s *State) apply(e JournalEntry) {
 		})
 		if e.Dir == DirOut && e.Position != NoPosition {
 			s.NoteFirst(e.Conversation, e.EventID, e.Position)
+		}
+	}
+}
+
+// applyWindow reads from a decision that its message can still have the
+// button Revoke: until the approval ends, or because Slack did not take the
+// revocation. A window that ended long ago was shown by the process before
+// this one.
+func (s *State) applyWindow(e JournalEntry) {
+	r := Reshow{Channel: e.Channel, TS: e.TS, Question: e.EventID}
+	if end := time.UnixMilli(e.Position); e.Position > 0 && s.clock.Now().Sub(end) < maxActionWindow() {
+		r.At = end
+		if e.Dir == DecisionRevoked {
+			r.At = s.clock.Now()
+		}
+	}
+	s.setReshow(r)
+}
+
+// reshowDecided makes the messages of a question in a channel be shown again,
+// because the conversation holds a decision that they may not show: it was
+// made on a message in another channel (at), or the process that made it
+// stopped before it changed the message (known is false).
+func (s *State) reshowDecided(channel, question, at string, known bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, p := range s.order {
+		if p.EventID == question && p.Channel == channel && p.Dir == DirOut && (!known || p.TS != at) {
+			s.reshow[tsKey(channel, p.TS)] = Reshow{Channel: channel, TS: p.TS, Question: question, At: s.clock.Now()}
 		}
 	}
 }

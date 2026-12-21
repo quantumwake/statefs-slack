@@ -45,7 +45,7 @@ func (r approveRig) second(t *testing.T) core.Link {
 func (r approveRig) both(t *testing.T, sandbox core.Link) (prod, sand core.Decision) {
 	t.Helper()
 	q := core.Post{EventID: question1, Kind: "post.question", Role: "assistant", Source: "claude-code", Identity: "arch", Participant: "reporter",
-		TSMs: 1, Text: "Merge #42 to main?", Session: sessP, Tags: []string{core.TagApprove}, Content: map[string]any{"needs": "merge"}, Position: -1, By: "acme.agent"}
+		TSMs: 1, Text: "Merge #42 to main?", Session: sessP, Tags: []string{core.TagApprove}, Content: map[string]any{"needs": "merge", "action": actionOf("merge")}, Position: -1, By: "acme.agent"}
 	r.conv.Seed(r.link.ConversationID, q)
 	r.conv.Seed(sandbox.ConversationID, q)
 	for _, l := range []core.Link{r.link, sandbox} {
@@ -54,9 +54,11 @@ func (r approveRig) both(t *testing.T, sandbox core.Link) (prod, sand core.Decis
 		}
 	}
 	r.clock.Advance(1e9)
+	sent := r.slack.Sent()
+	shown := sent[len(sent)-1].Shown
 	click := func(channel string) core.Decision {
 		all := r.slack.Messages(channel)
-		return core.Decision{ID: "click/" + channel, Team: "T1", Channel: channel, TS: all[len(all)-1].TS, User: "U1", Question: question1, Decided: core.DecisionApproved, At: r.clock.Now()}
+		return core.Decision{ID: "click/" + channel, Team: "T1", Channel: channel, TS: all[len(all)-1].TS, User: "U1", Question: question1, Shown: shown, Decided: core.DecisionApproved, At: r.clock.Now()}
 	}
 	return click("C1"), click("C2")
 }
